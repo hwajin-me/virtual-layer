@@ -1,19 +1,21 @@
 """Runtime-only reverse references on the devices providing source entities."""
 
 from collections.abc import Mapping
+from math import isfinite
 
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_ICON,
     CONF_NAME,
+    MATCH_ALL,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
 from .cfg import _diagnostic_source_entities
 from .const import (
@@ -91,8 +93,25 @@ def async_append_source_usage_sensors(hass, entry, entities):
             })
 
 
+# Every state write is one Recorder row, and Home Assistant lets neither an
+# integration nor an entity opt out of those rows. The target already has its
+# own full history, so a mirror follows discrete changes (on/off, availability)
+# at once but samples continuously changing numbers once per window.
+MIRROR_WINDOW_SECONDS = 300
+MIRROR_DISCRETE_WRITES_PER_WINDOW = 10
+
+
+def _is_number(value) -> bool:
+    try:
+        return isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
 class SourceUsageSensor(SensorEntity):
-    """Mirror a virtual target's live state on its source's existing device."""
+    """Mirror a virtual target's state on its source's existing device."""
+
+    _unrecorded_attributes = frozenset({MATCH_ALL})
 
     _attr_should_poll = False
     _attr_has_entity_name = False
@@ -106,6 +125,9 @@ class SourceUsageSensor(SensorEntity):
         self._attr_extra_state_attributes = config[SOURCE_USAGE]
         self._source_entity_id = config[SOURCE_USAGE]["source_entity_id"]
         self._target_entity_id = config[SOURCE_USAGE]["virtual_entity_id"]
+        self._window_started = None
+        self._window_writes = 0
+        self._cancel_trailing = None
 
     @callback
     def _async_refresh_target(self):
@@ -130,6 +152,57 @@ class SourceUsageSensor(SensorEntity):
                 )
 
     @callback
+    def _async_publish(self):
+        """Write the target's current state now."""
+        self._async_cancel_trailing()
+        self._async_refresh_target()
+        self.async_write_ha_state()
+
+    @callback
+    def _async_cancel_trailing(self):
+        if self._cancel_trailing is not None:
+            self._cancel_trailing()
+            self._cancel_trailing = None
+
+    @callback
+    def _async_target_state_changed(self, event):
+        """Mirror a target change within the per-window write budget."""
+        target = event.data.get("new_state")
+        value = (
+            target.state
+            if target is not None and target.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+            else None
+        )
+        available = target is not None and target.state != STATE_UNAVAILABLE
+        if value == self._attr_native_value and available == self._attr_available:
+            # Attribute-only update, or the value returned before a pending write.
+            self._async_cancel_trailing()
+            return
+        now = self.hass.loop.time()
+        if self._window_started is None or now - self._window_started >= MIRROR_WINDOW_SECONDS:
+            self._window_started, self._window_writes = now, 0
+        budget = (
+            1 if _is_number(value) and _is_number(self._attr_native_value)
+            else MIRROR_DISCRETE_WRITES_PER_WINDOW
+        )
+        if self._window_writes < budget:
+            self._window_writes += 1
+            self._async_publish()
+        elif self._cancel_trailing is None:
+            self._cancel_trailing = async_call_later(
+                self.hass,
+                self._window_started + MIRROR_WINDOW_SECONDS - now,
+                self._async_trailing_write,
+            )
+
+    @callback
+    def _async_trailing_write(self, _now):
+        """Publish the latest value a spent budget held back."""
+        self._cancel_trailing = None
+        self._window_started, self._window_writes = self.hass.loop.time(), 1
+        self._async_publish()
+
+    @callback
     def _async_sync_source_device(self):
         """Attach to an existing device without adopting or modifying it."""
         registry = er.async_get(self.hass)
@@ -144,23 +217,23 @@ class SourceUsageSensor(SensorEntity):
         self._async_sync_source_device()
         self._async_refresh_target()
 
-        @callback
-        def target_state_changed(event):
-            self._async_refresh_target()
-            self.async_write_ha_state()
-
+        self.async_on_remove(self._async_cancel_trailing)
         self.async_on_remove(async_track_state_change_event(
-            self.hass, [self._target_entity_id], target_state_changed,
+            self.hass, [self._target_entity_id], self._async_target_state_changed,
         ))
 
         @callback
         def source_registry_changed(event):
+            old_entity_id = event.data.get("old_entity_id")
+            if old_entity_id and old_entity_id == self._source_entity_id:
+                # Follow a renamed source instead of detaching from its device.
+                self._source_entity_id = event.data.get(ATTR_ENTITY_ID)
             if self._source_entity_id in (
                 event.data.get(ATTR_ENTITY_ID), event.data.get("old_entity_id"),
             ):
                 self._async_sync_source_device()
             if event.data.get(ATTR_ENTITY_ID) == self._target_entity_id:
-                target_state_changed(event)
+                self._async_publish()
 
         self.async_on_remove(self.hass.bus.async_listen(
             er.EVENT_ENTITY_REGISTRY_UPDATED, source_registry_changed,

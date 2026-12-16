@@ -153,6 +153,10 @@ class GeoJSONRuntime:
                                 and entity.entity_id in entity.platform.entities
                             ):
                                 if field == "map":
+                                    # Bump only maps whose own geometry changed;
+                                    # each new timestamp is a Recorder row.
+                                    if not entity.source_changed():
+                                        continue
                                     entity._attr_image_last_updated = dt_util.utcnow()
                                 entity.async_write_ha_state()
                         if new:
@@ -268,6 +272,20 @@ class GeoJSONMap(GeoJSONEntity, ImageEntity):
         ImageEntity.__init__(self, runtime.hass)
         GeoJSONEntity.__init__(self, runtime, key, "map")
         self._attr_image_last_updated = dt_util.utcnow()
+        self._map_source = (
+            runtime.catalog.records.get(key), runtime.catalog.zones.get(key),
+        )
+
+    def source_changed(self) -> bool:
+        """Return True once per change of this map's record or geometry."""
+        record = self.runtime.catalog.records.get(self.record_key)
+        zones = self.runtime.catalog.zones.get(self.record_key)
+        previous = getattr(self, "_map_source", None)
+        if previous is not None and previous[0] == record and previous[1] is zones:
+            return False
+        self._map_source = (record, zones)
+        self._cached_image = None
+        return True
 
     async def async_added_to_hass(self):
         """Rotate the image URL when the Naver style version may change."""

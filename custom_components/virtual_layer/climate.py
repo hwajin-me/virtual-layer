@@ -12,6 +12,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
+from types import SimpleNamespace
 from datetime import timedelta
 
 import homeassistant.helpers.config_validation as cv
@@ -38,6 +39,7 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.template import Template
 from homeassistant.helpers.script import Script
+from homeassistant.helpers.restore_state import RestoredExtraData
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -47,6 +49,7 @@ from . import boiler_control as bc
 from .climate_options import migrate_legacy_climate_attributes
 from .const import *
 from .entity import VirtualEntity, nearest_step_value, number_float, virtual_schema
+from .temperature_compat import native_temperature_mixin, temperature_attribute
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,6 +211,14 @@ BASE_SCHEMA = virtual_schema(
     DEFAULT_CLIMATE_VALUE,
     {
         vol.Optional(bc.ENABLED, default=False): cv.boolean,
+        **{vol.Optional(key, default=bc.FLOOR_DEFAULTS[key]): vol.All(
+            vol.Coerce(float), vol.Range(min=limits[0], max=limits[1]))
+           for key, limits in bc.FLOOR_BOUNDS.items()},
+        vol.Optional("floor_compensation_enabled", default=False): cv.boolean,
+        vol.Optional("cycle_mode_writes", default=False): cv.boolean,
+        vol.Optional("outdoor_temperature_entity_id", default=""): cv.string,
+        vol.Optional("room_aggregation", default="average"): vol.In(["average", "coldest", "weighted"]),
+        vol.Optional("room_weights", default={}): {cv.entity_id: vol.All(vol.Coerce(float), vol.Range(min=0, max=100))},
         vol.Optional(bc.FORMULA, default=bc.DEFAULT_FORMULA): cv.string,
         # Missing values are legacy configurations that historically always
         # applied the room-to-water curve. Preserve that behavior on reload.
@@ -367,8 +378,10 @@ def validate_domain_options(config) -> None:
     ):
         raise vol.Invalid("humidity minimum cannot exceed maximum")
 
+    if CONF_CURRENT_TEMPERATURE in config and not is_dynamic(CONF_CURRENT_TEMPERATURE):
+        if bc.finite(config[CONF_CURRENT_TEMPERATURE]) is None:
+            raise vol.Invalid("current_temperature must be finite")
     for field_name in (
-        CONF_CURRENT_TEMPERATURE,
         CONF_TARGET_TEMPERATURE,
         CONF_TARGET_TEMPERATURE_HIGH,
         CONF_TARGET_TEMPERATURE_LOW,
@@ -452,8 +465,10 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class VirtualClimate(VirtualEntity, ClimateEntity):
+class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), ClimateEntity):
     """Representation of a virtual climate device."""
+
+    _native_attribute_name = staticmethod(temperature_attribute)
 
     # Provide a stable translation namespace for source-derived preset values.
     # Home Assistant resolves attribute-state translations from the virtual
@@ -466,6 +481,13 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
 
         self._boiler_dynamic = config.get(bc.ENABLED, False)
         self._boiler_history = bc.ThermalHistory()
+        self._floor = bc.FloorControl()
+        self._floor_mode_off = False
+        # User heating intent, separate from automatic floor cycle writes that
+        # the generated HVAC template mirrors back into this entity.
+        self._floor_heat_intent = False
+        self._boiler_restored_history = {}
+        self._last_non_off_mode = None
         self._boiler_lock = asyncio.Lock()
         self._boiler_last_attempt = None
         self._boiler_status = "waiting_for_room_target"
@@ -498,19 +520,19 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         self._attr_target_humidity_step = _finite_step(
             config.get(CONF_TARGET_HUMIDITY_STEP),
         )
-        self._attr_target_temperature = self._bounded_temperature(
+        self._attr_native_target_temperature = self._bounded_temperature(
             config.get(CONF_TARGET_TEMPERATURE),
         )
-        self._attr_target_temperature_high = self._bounded_temperature(
+        self._attr_native_target_temperature_high = self._bounded_temperature(
             config.get(CONF_TARGET_TEMPERATURE_HIGH),
         )
-        self._attr_target_temperature_low = self._bounded_temperature(
+        self._attr_native_target_temperature_low = self._bounded_temperature(
             config.get(CONF_TARGET_TEMPERATURE_LOW),
         )
         self._attr_target_humidity = self._bounded_humidity(
             config.get(CONF_TARGET_HUMIDITY),
         )
-        self._attr_temperature_unit = config.get(CONF_TEMPERATURE_UNIT)
+        self._attr_native_temperature_unit = config.get(CONF_TEMPERATURE_UNIT)
         self._attr_fan_modes = config.get(CONF_FAN_MODES)
         self._attr_preset_modes = config.get(CONF_PRESET_MODES)
         self._attr_swing_modes = config.get(CONF_SWING_MODES)
@@ -532,9 +554,9 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         if HVACMode.OFF in self._attr_hvac_modes:
             features |= ClimateEntityFeature.TURN_OFF
         target_humidity = self._attr_target_humidity
-        target_temperature = self._attr_target_temperature
-        target_temperature_high = self._attr_target_temperature_high
-        target_temperature_low = self._attr_target_temperature_low
+        target_temperature = self._attr_native_target_temperature
+        target_temperature_high = self._attr_native_target_temperature_high
+        target_temperature_low = self._attr_native_target_temperature_low
         if target_humidity is not None or (
             "set_humidity" in self._command_actions
             and not has_dynamic_native_template(CONF_TARGET_HUMIDITY)
@@ -603,16 +625,16 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         self._attr_hvac_action = _as_hvac_action(config.get(CONF_HVAC_ACTION))
         if self._attr_hvac_mode == HVACMode.OFF:
             self._attr_hvac_action = HVACAction.OFF
-        self._attr_current_temperature = self._bounded_temperature(
+        self._attr_native_current_temperature = self._measured_temperature(
             config.get(CONF_CURRENT_TEMPERATURE),
         )
-        self._attr_target_temperature = self._bounded_temperature(
+        self._attr_native_target_temperature = self._bounded_temperature(
             config.get(CONF_TARGET_TEMPERATURE)
         )
-        self._attr_target_temperature_high = self._bounded_temperature(
+        self._attr_native_target_temperature_high = self._bounded_temperature(
             config.get(CONF_TARGET_TEMPERATURE_HIGH)
         )
-        self._attr_target_temperature_low = self._bounded_temperature(
+        self._attr_native_target_temperature_low = self._bounded_temperature(
             config.get(CONF_TARGET_TEMPERATURE_LOW)
         )
         self._attr_current_humidity = self._bounded_humidity(
@@ -638,6 +660,9 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         self._refresh_supported_features()
 
     async def async_added_to_hass(self):
+        if self._boiler_dynamic and self._persistent:
+            if extra := await self.async_get_last_extra_data():
+                self._boiler_restored_history = extra.as_dict()
         await super().async_added_to_hass()
         if self._boiler_dynamic:
             self._refresh_remove_listeners.append(
@@ -676,18 +701,21 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         if self._boiler_stopping or self._boiler_lock.locked():
             return
         async with self._boiler_lock:
+            previous = (self.state, self.available, self.state_attributes)
             try:
                 await self._async_boiler_update(now.timestamp())
             except (HomeAssistantError, ValueError, TypeError, OverflowError):
                 self._boiler_status = "control_error"
-            if not self._boiler_stopping:
+            if not self._boiler_stopping and previous != (
+                self.state, self.available, self.state_attributes
+            ):
                 self.async_write_ha_state()
 
     async def _async_boiler_update(self, timestamp):
         sources = [s for s in self._source_entities if s.startswith("climate.")]
         if (
             len(sources) != 1
-            or self._attr_temperature_unit != UnitOfTemperature.CELSIUS
+            or self._attr_native_temperature_unit != UnitOfTemperature.CELSIUS
         ):
             self._boiler_status = "invalid_configuration"
             return
@@ -724,12 +752,29 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         if tuple(room_sources) != self._boiler_room_sources:
             self._boiler_history.samples.clear()
             self._boiler_room_sources = tuple(room_sources)
-        room = bc.finite(sum(value / len(readings) for value in readings)) if readings else None
+        floor_enabled = self._config.get("floor_compensation_enabled", False)
+        room = bc.aggregate_rooms(zip(room_sources, readings),
+            self._config.get("room_aggregation", "average") if floor_enabled else "average",
+            self._config.get("room_weights"))
         water = (
             celsius(source.attributes.get("current_temperature")) if usable else None
         )
-        heating = usable and source.state == "heat" and self.hvac_mode == HVACMode.HEAT
-        variables = self._boiler_history.observe(timestamp, room, water, heating)
+        heating = usable and (source.state == "heat" or (
+            floor_enabled and self._config.get("cycle_mode_writes")
+            and self._floor_mode_off and source.state == "off"
+        )) and (
+            self.hvac_mode == HVACMode.HEAT
+            or (self._floor_mode_off and self._floor_heat_intent)
+        )
+        actual_heating = heating and source.state == "heat" and (
+            source.attributes.get("hvac_action") == "heating"
+            or (source.attributes.get("hvac_action") is None
+                and water is not None
+                and (evidence := celsius(source.attributes.get(
+                    "return_temperature", source.attributes.get("temperature")))) is not None
+                and water > evidence + 0.5)
+        )
+        variables = self._boiler_history.observe(timestamp, room, water, actual_heating)
         if (
             not heating
             or room is None
@@ -761,11 +806,32 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             }
         )
         base = self._boiler_room_target
+        if floor_enabled:
+            projected, effective = self._floor.observe(timestamp, room,
+                self._boiler_room_target, variables["room_temperature_rate"], self._config)
+            variables.update(projected_room_temperature=projected, temperature=effective)
+            self._floor_projection = projected
+            outdoor = self.hass.states.get(self._config.get("outdoor_temperature_entity_id", ""))
+            if outdoor is not None and outdoor.domain == "weather":
+                # Weather entities keep the temperature in an attribute.
+                outdoor_value = celsius(
+                    outdoor.attributes.get("temperature"),
+                    outdoor.attributes.get("temperature_unit", unit),
+                )
+            else:
+                outdoor_value = (celsius(outdoor.state, outdoor.attributes.get("unit_of_measurement", unit))
+                                 if outdoor is not None else None)
+            weather = (self._config.get("water_at_0c", 40)
+                       - self._config.get("weather_slope", 0.5) * outdoor_value
+                       if outdoor_value is not None else None)
+            variables.update(outdoor_temperature=outdoor_value, weather_water_temperature=weather)
         if self._config.get(bc.CALIBRATION_ENABLED, True):
             base = Template(
                 self._config[CONF_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE], self.hass
             ).async_render(variables)
         variables["base_water_temperature"] = bc.finite(base)
+        if floor_enabled and variables.get("weather_water_temperature") is not None:
+            variables["base_water_temperature"] = variables["weather_water_temperature"]
         if variables["base_water_temperature"] is None:
             raise ValueError("Invalid base calibration")
         target = bc.finite(
@@ -773,6 +839,12 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         )
         if target is None:
             raise ValueError("Invalid dynamic calibration")
+        if floor_enabled:
+            if not self._floor.active:
+                target = minimum
+            elif target > current_target:
+                elapsed = timestamp - self._floor.last_write if self._floor.last_write is not None else 60
+                target = min(target, current_target + self._config.get("water_ramp_c_per_min", 0.5) * max(0, elapsed) / 60)
         target = max(
             minimum,
             min(maximum, current_target + max(-2, min(2, target - current_target))),
@@ -787,7 +859,10 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         if abs(target - current_target) > 2 + 1e-9:
             self._boiler_status = "step_exceeds_change_limit"
             return
-        if abs(target - current_target) < max(0.5, step) - 1e-9:
+        cycle_mode = ("heat" if self._floor.active else "off") if (
+            floor_enabled and self._config.get("cycle_mode_writes")) else None
+        mode_change = cycle_mode is not None and cycle_mode != source.state
+        if abs(target - current_target) < max(0.5, step) - 1e-9 and not mode_change:
             self._boiler_status = "holding"
             return
         if (
@@ -797,6 +872,8 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             self._boiler_status = "rate_limited"
             return
         self._boiler_last_attempt = timestamp
+        if floor_enabled:
+            self._floor.last_write = timestamp
         self._boiler_script = Script(
             self.hass,
             [
@@ -814,15 +891,51 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             COMPONENT_DOMAIN,
         )
         await self._boiler_script.async_run(context=self._context or Context())
+        if mode_change:
+            await self.hass.services.async_call("climate", "set_hvac_mode", {
+                ATTR_ENTITY_ID: sources[0], "hvac_mode": cycle_mode,
+            }, blocking=True, context=self._context)
+            self._floor_mode_off = cycle_mode == "off"
+            if self._floor_mode_off:
+                # Heating was permitted, so the user wants heat during the pause.
+                self._floor_heat_intent = True
         self._boiler_status = "adjusted"
 
     def _restore_state(self, state, config):
         super()._restore_state(state, config)
+        attributes = dict(state.attributes)
+        display_unit = (
+            self.hass.config.units.temperature_unit if self.hass else self.native_temperature_unit
+        )
+        for name in {
+            CONF_CURRENT_TEMPERATURE, ATTR_TEMPERATURE, CONF_TARGET_TEMPERATURE,
+            ATTR_TARGET_TEMPERATURE_HIGH, ATTR_TARGET_TEMPERATURE_LOW,
+            CONF_TARGET_TEMPERATURE_HIGH, CONF_TARGET_TEMPERATURE_LOW,
+            CONF_MIN_TEMP, CONF_MAX_TEMP,
+        }:
+            if name in attributes:
+                value = self._measured_temperature(attributes[name])
+                attributes[name] = None if value is None else TemperatureConverter.convert(
+                    value, display_unit, self.native_temperature_unit
+                )
+        state = SimpleNamespace(state=state.state, attributes=attributes)
+        for name in (CONF_MIN_TEMP, CONF_MAX_TEMP):
+            if attributes.get(name) is not None:
+                setattr(self, f"_attr_{name}", attributes[name])
+        if self._attr_min_temp > self._attr_max_temp:
+            self._attr_min_temp, self._attr_max_temp = self._attr_max_temp, self._attr_min_temp
         if self._boiler_dynamic:
             target = bc.finite(state.attributes.get("boiler_room_target"))
             self._boiler_room_target = self._bounded_temperature(target)
-            accumulation = bc.finite(state.attributes.get("boiler_heat_accumulation"))
-            timestamp = bc.finite(state.attributes.get("boiler_history_timestamp"))
+            history = {**state.attributes, **self._boiler_restored_history}
+            self._floor.restore(history.get("floor_control", {}))
+            self._floor_mode_off = history.get("floor_mode_off") is True
+            self._floor_heat_intent = (
+                history.get("floor_heat_intent") is True
+                or state.state == HVACMode.HEAT
+            )
+            accumulation = bc.finite(history.get("boiler_heat_accumulation"))
+            timestamp = bc.finite(history.get("boiler_history_timestamp"))
             now = dt_util.utcnow().timestamp()
             if (
                 accumulation is not None
@@ -832,6 +945,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 self._boiler_history.accumulation = max(
                     0, min(3000, accumulation)
                 ) * math.exp(-(now - timestamp) / 1800)
+                self._boiler_history.timestamp = now
             self._boiler_last_attempt = now
         restored_mode = _safe_hvac_mode(
             self._restored_state_value(state, config),
@@ -844,18 +958,23 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             if configured_mode in self._attr_hvac_modes
             else self._default_hvac_mode()
         )
+        self._last_non_off_mode = _safe_hvac_mode(
+            state.attributes.get("last_non_off_hvac_mode")
+        )
+        if self._attr_hvac_mode != HVACMode.OFF:
+            self._last_non_off_mode = self._attr_hvac_mode
         self._attr_hvac_action = _as_hvac_action(
             state.attributes.get(CONF_HVAC_ACTION, config.get(CONF_HVAC_ACTION))
         )
         if self._attr_hvac_mode == HVACMode.OFF:
             self._attr_hvac_action = HVACAction.OFF
-        self._attr_current_temperature = self._bounded_temperature(
+        self._attr_native_current_temperature = self._measured_temperature(
             state.attributes.get(
                 CONF_CURRENT_TEMPERATURE,
                 config.get(CONF_CURRENT_TEMPERATURE),
             ),
         )
-        self._attr_target_temperature = self._bounded_temperature(
+        self._attr_native_target_temperature = self._bounded_temperature(
             state.attributes.get(
                 ATTR_TEMPERATURE,
                 state.attributes.get(
@@ -864,7 +983,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 ),
             ),
         )
-        self._attr_target_temperature_high = self._bounded_temperature(
+        self._attr_native_target_temperature_high = self._bounded_temperature(
             state.attributes.get(
                 ATTR_TARGET_TEMPERATURE_HIGH,
                 state.attributes.get(
@@ -873,7 +992,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 ),
             ),
         )
-        self._attr_target_temperature_low = self._bounded_temperature(
+        self._attr_native_target_temperature_low = self._bounded_temperature(
             state.attributes.get(
                 ATTR_TARGET_TEMPERATURE_LOW,
                 state.attributes.get(
@@ -882,6 +1001,12 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 ),
             ),
         )
+        if (self._attr_native_target_temperature_low is not None
+                and self._attr_native_target_temperature_high is not None
+                and self._attr_native_target_temperature_low > self._attr_native_target_temperature_high):
+            self._attr_native_target_temperature_low, self._attr_native_target_temperature_high = (
+                self._attr_native_target_temperature_high, self._attr_native_target_temperature_low
+            )
         self._attr_current_humidity = self._bounded_humidity(
             state.attributes.get(
                 CONF_CURRENT_HUMIDITY,
@@ -964,6 +1089,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             value = _as_hvac_mode(value)
             if value not in self._attr_hvac_modes:
                 raise ValueError(f"Unsupported HVAC mode: {value}")
+            self._remember_mode(value)
         elif name == CONF_HVAC_ACTION:
             rendered_value = value
             value = _as_hvac_action(value)
@@ -988,7 +1114,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 value = _finite_float(value, float("nan"))
                 if not math.isfinite(value):
                     raise ValueError(f"{name} must render a finite number")
-                if not (self._boiler_dynamic and name == CONF_CURRENT_TEMPERATURE):
+                if name != CONF_CURRENT_TEMPERATURE:
                     value = self._bounded_temperature(value)
         elif name in {CONF_CURRENT_HUMIDITY, CONF_TARGET_HUMIDITY}:
             if value is None or value == "":
@@ -1009,6 +1135,12 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             value = _finite_float(value, float("nan"))
             if not math.isfinite(value):
                 raise ValueError(f"{name} must render a finite number")
+            if name in {CONF_MIN_HUMIDITY, CONF_MAX_HUMIDITY}:
+                if not 0 <= value <= 100:
+                    raise ValueError("Humidity limits must be between 0 and 100")
+                if (name == CONF_MIN_HUMIDITY and value > self._attr_max_humidity
+                        or name == CONF_MAX_HUMIDITY and value < self._attr_min_humidity):
+                    raise ValueError("Humidity minimum cannot exceed maximum")
         elif name in {CONF_TARGET_TEMPERATURE_STEP, CONF_TARGET_HUMIDITY_STEP}:
             value = _finite_step(value)
             if value is None:
@@ -1021,9 +1153,9 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
 
     def _native_templates_applied(self) -> None:
         if self._boiler_dynamic:
-            self._attr_target_temperature = self._bounded_temperature(self._boiler_room_target)
-            self._attr_target_temperature_high = None
-            self._attr_target_temperature_low = None
+            self._attr_native_target_temperature = self._bounded_temperature(self._boiler_room_target)
+            self._attr_native_target_temperature_high = None
+            self._attr_native_target_temperature_low = None
         if self._attr_min_temp > self._attr_max_temp:
             self._attr_min_temp, self._attr_max_temp = (
                 self._attr_max_temp,
@@ -1035,12 +1167,15 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 self._attr_min_humidity,
             )
         for attribute in (
-            "_attr_current_temperature",
-            "_attr_target_temperature",
-            "_attr_target_temperature_high",
-            "_attr_target_temperature_low",
+            "_attr_native_current_temperature",
+            "_attr_native_target_temperature",
+            "_attr_native_target_temperature_high",
+            "_attr_native_target_temperature_low",
         ):
-            if self._boiler_dynamic and attribute == "_attr_current_temperature":
+            if attribute == "_attr_native_current_temperature":
+                self._attr_native_current_temperature = self._measured_temperature(
+                    self._attr_native_current_temperature
+                )
                 continue
             setattr(
                 self,
@@ -1048,7 +1183,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
                 self._bounded_temperature(getattr(self, attribute, None)),
             )
         if self._boiler_dynamic:
-            self._boiler_room_target = self._attr_target_temperature
+            self._boiler_room_target = self._attr_native_target_temperature
         self._attr_current_humidity = self._bounded_humidity(
             self._attr_current_humidity, measured=True
         )
@@ -1056,16 +1191,16 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             self._attr_target_humidity
         )
         if (
-            self._attr_target_temperature_low is not None
-            and self._attr_target_temperature_high is not None
-            and self._attr_target_temperature_low > self._attr_target_temperature_high
+            self._attr_native_target_temperature_low is not None
+            and self._attr_native_target_temperature_high is not None
+            and self._attr_native_target_temperature_low > self._attr_native_target_temperature_high
         ):
             (
-                self._attr_target_temperature_low,
-                self._attr_target_temperature_high,
+                self._attr_native_target_temperature_low,
+                self._attr_native_target_temperature_high,
             ) = (
-                self._attr_target_temperature_high,
-                self._attr_target_temperature_low,
+                self._attr_native_target_temperature_high,
+                self._attr_native_target_temperature_low,
             )
         if self._attr_hvac_mode not in self._attr_hvac_modes:
             self._attr_hvac_mode = self._default_hvac_mode()
@@ -1092,29 +1227,59 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         return self._attr_hvac_action
 
     @property
-    def target_temperature(self):
+    def native_target_temperature(self):
         if self._boiler_dynamic:
             return self._boiler_room_target
-        return self._attr_target_temperature
+        return self._attr_native_target_temperature
 
     @property
     def state_attributes(self):
         data = dict(super().state_attributes or {})
-        data.update(self._attr_extra_state_attributes or {})
+        data.update(getattr(self, "_attr_extra_state_attributes", None) or {})
+        if self._last_non_off_mode not in (None, HVACMode.OFF):
+            data["last_non_off_hvac_mode"] = self._last_non_off_mode
         if self._boiler_dynamic:
             data.update({
                 "boiler_room_target": self._boiler_room_target,
-                "boiler_heat_accumulation": self._boiler_history.accumulation,
-                "boiler_history_timestamp": self._boiler_history.timestamp,
-                "boiler_heating_elapsed_minutes": self._boiler_history.heating_minutes,
                 "boiler_control_status": self._boiler_status,
             })
+            if self._config.get("floor_compensation_enabled") and self._floor.timestamp is not None:
+                room = self.native_current_temperature
+                if room is not None:
+                    samples = self._boiler_history.samples
+                    if samples:
+                        # Round projection to sensor precision to bound recorder churn.
+                        data["projected_room_temperature"] = round(getattr(self, "_floor_projection", room), 1)
         return data
+
+    @property
+    def extra_restore_state_data(self):
+        if not self._boiler_dynamic:
+            return super().extra_restore_state_data
+        return RestoredExtraData({
+            "boiler_heat_accumulation": self._boiler_history.accumulation,
+            "boiler_history_timestamp": self._boiler_history.timestamp,
+            "floor_control": self._floor.as_dict(),
+            "floor_mode_off": self._floor_mode_off,
+            "floor_heat_intent": self._floor_heat_intent,
+        })
+
+    def _observe_user_command(self, command, args, kwargs) -> None:
+        mode = None
+        if command == "set_hvac_mode":
+            mode = kwargs.get("hvac_mode", args[0] if args else None)
+        if command == "turn_off" or mode == HVACMode.OFF:
+            # A manual off always wins over automatic floor cycling.
+            self._floor_heat_intent = False
+            self._floor_mode_off = False
+        elif command == "turn_on" or mode == HVACMode.HEAT:
+            self._floor_heat_intent = True
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         hvac_mode = _as_hvac_mode(hvac_mode)
         if hvac_mode not in self._attr_hvac_modes:
             raise ValueError(f"Unsupported HVAC mode: {hvac_mode}")
+        self._remember_mode(hvac_mode)
         self._attr_hvac_mode = hvac_mode
         if hvac_mode == HVACMode.OFF:
             self._attr_hvac_action = HVACAction.OFF
@@ -1129,7 +1294,14 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             return self._attr_hvac_modes[0]
         return HVACMode.OFF
 
-    def _bounded_temperature(self, temperature):
+    def _remember_mode(self, mode):
+        if mode != HVACMode.OFF:
+            self._last_non_off_mode = mode
+        elif self._attr_hvac_mode not in (None, HVACMode.OFF):
+            self._last_non_off_mode = self._attr_hvac_mode
+
+    @staticmethod
+    def _measured_temperature(temperature):
         if temperature is None or isinstance(temperature, bool):
             return None
         try:
@@ -1137,6 +1309,12 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
         except (TypeError, ValueError, OverflowError):
             return None
         if not math.isfinite(temperature):
+            return None
+        return temperature
+
+    def _bounded_temperature(self, temperature):
+        temperature = self._measured_temperature(temperature)
+        if temperature is None:
             return None
         return max(self._attr_min_temp, min(self._attr_max_temp, temperature))
 
@@ -1263,13 +1441,22 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             self._validate_choice(value, values, label)
 
     async def async_turn_on(self) -> None:
-        next_mode = next(
-            (mode for mode in self._attr_hvac_modes if mode != HVACMode.OFF),
-            None,
+        # A configured turn_on action decides the real devices' modes; keep the
+        # optimistic state aligned with it instead of a remembered mode.
+        next_mode = (
+            None if self._command_action_spec("turn_on") else self._last_non_off_mode
         )
+        if self._attr_hvac_mode != HVACMode.OFF:
+            next_mode = self._attr_hvac_mode
+        if next_mode not in self._attr_hvac_modes or next_mode == HVACMode.OFF:
+            next_mode = next(
+                (mode for mode in self._attr_hvac_modes if mode != HVACMode.OFF),
+                None,
+            )
         if next_mode is None:
             raise NotImplementedError("Climate entity has no non-off HVAC mode")
         self._attr_hvac_mode = next_mode
+        self._remember_mode(next_mode)
         if self._attr_hvac_action in {None, HVACAction.OFF}:
             self._attr_hvac_action = HVACAction.IDLE
         self.async_write_ha_state()
@@ -1277,14 +1464,16 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
     async def async_turn_off(self) -> None:
         if HVACMode.OFF not in self._attr_hvac_modes:
             raise NotImplementedError("Climate entity does not support the off HVAC mode")
+        if self._attr_hvac_mode != HVACMode.OFF:
+            self._last_non_off_mode = self._attr_hvac_mode
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_hvac_action = HVACAction.OFF
         self.async_write_ha_state()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
-        next_temperature = self._attr_target_temperature
-        next_temperature_high = self._attr_target_temperature_high
-        next_temperature_low = self._attr_target_temperature_low
+        next_temperature = self._attr_native_target_temperature
+        next_temperature_high = self._attr_native_target_temperature_high
+        next_temperature_low = self._attr_native_target_temperature_low
         next_hvac_mode = self._attr_hvac_mode
         if ATTR_HVAC_MODE in kwargs:
             next_hvac_mode = _as_hvac_mode(kwargs[ATTR_HVAC_MODE])
@@ -1308,9 +1497,10 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             raise ValueError(
                 "Low target temperature cannot exceed high target temperature"
             )
-        self._attr_target_temperature = next_temperature
-        self._attr_target_temperature_high = next_temperature_high
-        self._attr_target_temperature_low = next_temperature_low
+        self._attr_native_target_temperature = next_temperature
+        self._attr_native_target_temperature_high = next_temperature_high
+        self._attr_native_target_temperature_low = next_temperature_low
+        self._remember_mode(next_hvac_mode)
         self._attr_hvac_mode = next_hvac_mode
         if next_hvac_mode == HVACMode.OFF:
             self._attr_hvac_action = HVACAction.OFF
@@ -1369,6 +1559,7 @@ class VirtualClimate(VirtualEntity, ClimateEntity):
             # until the native hvac_modes template catches up. Commands are
             # validated separately before any source service is invoked.
             return
+        self._remember_mode(mode)
         self._attr_hvac_mode = mode
         if mode == HVACMode.OFF:
             self._attr_hvac_action = HVACAction.OFF

@@ -505,6 +505,14 @@ async def async_setup_entry(
 class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
     """Represent a tracked device."""
 
+    # TrackerEntity forces a Recorder row for every write when not polling.
+    # Periodic re-evaluation timers would then store identical states forever.
+    _attr_force_update = False
+
+    @property
+    def force_update(self) -> bool:
+        return False
+
     def __init__(self, config):
         """Initialize a Virtual Device Tracker."""
 
@@ -869,8 +877,16 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 raise DawarichError("older_point")
             self._set_dawarich_sample(snapshot.point)
             now = dt_util.utcnow()
+            # A poll that returns the same point must not stamp a new wall
+            # clock: every distinct attribute set becomes a Recorder row.
+            new_point = (
+                self._virtual_attributes.get(ATTR_DAWARICH_POINT_TIME) != measured.isoformat()
+                or self._virtual_attributes.get(ATTR_DAWARICH_ERROR) is not None
+                or self._virtual_attributes.get(ATTR_DAWARICH_LAST_UPDATED) is None
+            )
             self._virtual_attributes.update({
-                ATTR_DAWARICH_LAST_UPDATED: now.isoformat(),
+                ATTR_DAWARICH_LAST_UPDATED: now.isoformat() if new_point
+                else self._virtual_attributes[ATTR_DAWARICH_LAST_UPDATED],
                 ATTR_DAWARICH_POINT_TIME: measured.isoformat(),
                 ATTR_DAWARICH_SOURCE_ID: self._dawarich_source_id(),
                 ATTR_DAWARICH_POINT: snapshot.point,

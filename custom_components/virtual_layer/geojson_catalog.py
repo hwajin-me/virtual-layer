@@ -306,6 +306,7 @@ class GeoJSONCatalog:
             await asyncio.gather(*tasks, return_exceptions=True)
         async with self.lock:
             changed = False
+            records_changed = False
             records = dict(self.records)
             geometries = dict(self.zones)
             for (key, record), result in zip(originals.items(), results, strict=True):
@@ -320,6 +321,7 @@ class GeoJSONCatalog:
                     await self.hass.async_add_executor_job(
                         validate_catalog, candidate_records, candidate_zones
                     )
+                    records_changed |= prepared != record
                     changed |= prepared != record or self.status.get(key) != "ok"
                     records = candidate_records
                     geometries = candidate_zones
@@ -329,7 +331,9 @@ class GeoJSONCatalog:
                     self.status[key] = "source_unavailable"
             if changed:
                 try:
-                    await self.store.async_save({"records": records})
+                    # Status is runtime-only; rewrite storage only for record changes.
+                    if records_changed:
+                        await self.store.async_save({"records": records})
                 except OSError:
                     for key, record in records.items():
                         if isinstance(record, dict) and record.get("source"):

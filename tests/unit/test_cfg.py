@@ -1081,3 +1081,41 @@ async def test_blended_cfg_applies_domain_validator_to_stored_entities(
     assert "update" not in cfg.entities
     assert cfg.devices[0][CONF_NAME] == "Updates"
     assert json.loads(meta_file.read_text())[ATTR_DEVICES]["ui"]
+
+
+@pytest.mark.asyncio
+async def test_metadata_rewrite_preserves_an_unreadable_file(hass, tmp_path, monkeypatch):
+    """A damaged shared metadata file must not be silently replaced."""
+    meta_file = tmp_path / "virtual_layer.meta.json"
+    meta_file.write_text('{"devices": {"other": ', encoding="utf-8")
+    monkeypatch.setattr(
+        "custom_components.virtual_layer.cfg.default_meta_file",
+        lambda _hass: str(meta_file),
+    )
+
+    await _rename_meta_data(hass, "old", "new")
+
+    preserved = list(tmp_path.glob("virtual_layer.meta.json.corrupt-*"))
+    assert len(preserved) == 1
+    assert preserved[0].read_text(encoding="utf-8") == '{"devices": {"other": '
+
+
+@pytest.mark.asyncio
+async def test_metadata_rewrite_is_skipped_when_unreadable_file_cannot_move(
+    hass, tmp_path, monkeypatch
+):
+    meta_file = tmp_path / "virtual_layer.meta.json"
+    meta_file.write_text("not json", encoding="utf-8")
+    monkeypatch.setattr(
+        "custom_components.virtual_layer.cfg.default_meta_file",
+        lambda _hass: str(meta_file),
+    )
+
+    async def fail_replace(*_args):
+        raise OSError("read-only")
+
+    monkeypatch.setattr("custom_components.virtual_layer.cfg.aiofiles.os.replace", fail_replace)
+
+    await _delete_meta_data(hass, "group")
+
+    assert meta_file.read_text(encoding="utf-8") == "not json"

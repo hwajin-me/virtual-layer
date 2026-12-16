@@ -99,7 +99,9 @@ async def test_source_usage_shared_device_reload_and_removal(hass):
     assert registry.async_get("sensor.src_alias_one_info") is None
     assert registry.async_get("sensor.src_alias_one_debug1") is None
     assert source.entity_id in hass.states.get("sensor.alias_one").attributes["source_diagnostics"]
-    assert entry.options["devices"]["Aliases"] == records
+    # Only the one-time legacy identity migration may touch stored options.
+    assert [{k: v for k, v in item.items() if k != "entity_key"}
+            for item in entry.options["devices"]["Aliases"]] == records
 
     registry.async_update_entity(usage.entity_id, name="My usage label")
     hass.config_entries.async_update_entry(entry, options={"devices": {"Aliases": records[:1]}})
@@ -233,7 +235,9 @@ async def test_saved_entities_get_current_source_links_on_startup(hass, existing
     assert hass.states.get(usage.entity_id).attributes["virtual_entities"] == ["sensor.existing_alias"]
     assert hass.states.get(usage.entity_id).attributes["source_entity_id"] == source.entity_id
     assert hass.states.get("sensor.existing_alias").attributes["source_entities"] == [source.entity_id]
-    assert entry.options["devices"]["Existing"] == records
+    # Only the one-time legacy identity migration may touch stored options.
+    assert [{k: v for k, v in item.items() if k != "entity_key"}
+            for item in entry.options["devices"]["Existing"]] == records
     if existing_usage:
         assert usage.entity_id == old_usage.entity_id
         assert usage.name == "My source links"

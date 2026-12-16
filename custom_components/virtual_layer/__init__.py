@@ -461,6 +461,9 @@ async def async_setup_entry(
     _LOGGER.debug("creating new cfg")
     vcfg = BlendedCfg(hass, entry.data, entry.options, entry)
     await vcfg.async_load()
+    if (repaired_options := vcfg.options_with_repaired_entity_keys()) is not None:
+        # Persist legacy identities once; later loads read the same keys.
+        hass.config_entries.async_update_entry(entry, options=repaired_options)
 
     from .source_diagnostics import prepare_retention
 
@@ -513,10 +516,13 @@ async def async_setup_entry(
         for domain, records in removed.items():
             if (platform := loaded_platforms.get(domain)) is None:
                 continue
-            for config in records:
-                for entity in list(platform.entities.values()):
-                    if entity.unique_id == config[ATTR_UNIQUE_ID]:
-                        await platform.async_remove_entity(entity.entity_id)
+            removed_ids = {config[ATTR_UNIQUE_ID] for config in records}
+            # One pass per platform instead of one scan per removed entity.
+            for entity in [
+                entity for entity in platform.entities.values()
+                if entity.unique_id in removed_ids
+            ]:
+                await platform.async_remove_entity(entity.entity_id)
         # Removal records the latest runtime state. Reconcile edited defaults
         # now, before either native or state-only entities restore that state.
         for uid in changed & old_by_id.keys() & new_by_id.keys():
@@ -2577,6 +2583,9 @@ def _async_register_virtual_services(hass) -> None:
         async_virtual_camera_patrol,
         schema=SERVICE_CAMERA_PATROL_SCHEMA,
     )
+    from .ai_services import async_register_ai_services
+
+    async_register_ai_services(hass)
 
 
 async def async_virtual_set_state_service(hass, call):

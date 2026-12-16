@@ -158,6 +158,20 @@ heating system. This mode does not implement automatic thermostat cut-off or bur
 remain the physical boiler's responsibility. `boiler_control_status` and its
 history attributes expose the controller state.
 
+For hydronic floor heating, enable **Floor heating compensation** separately
+(off by default). It projects room temperature using a five-minute minimum,
+least-squares trend and the slab lag (default 90 minutes), requests minimum
+water temperature near the room target, and applies minimum on/off intervals.
+It retains heat mode unless cycle mode writes are explicitly enabled, and
+respects manual off on the virtual climate. Overshoot learning and cycle
+timestamps use restore data; the displayed projection is rounded to 0.1°C.
+An optional outdoor sensor supplies the weather curve (`water_at_0c -
+weather_slope * outdoor_temperature`); formulas also receive
+`projected_room_temperature`, `outdoor_temperature` and
+`weather_water_temperature`. Room aggregation supports average, coldest and
+weighted sensor readings; zero total weight pauses writes. Upward changes
+also follow the configured water ramp, within the existing write limits.
+
 ## Features
 
 For a text/JSON-valued sensor alias, select the source and keep **Sensor** as
@@ -282,6 +296,10 @@ store longer structured payloads in attributes.
   the source's existing device when available (otherwise a standalone sensor).
   Its name shows the virtual target's display name and exact entity ID. Its
   value follows that target's current state, including unknown/unavailable.
+  On/off, text and availability changes appear immediately (up to ten per five
+  minutes). Continuously changing numbers are sampled once per five minutes to
+  keep the Recorder database small; the virtual entity keeps the live value and
+  full history.
   `virtual_entity_id` identifies the target, `virtual_entities` retains a
   one-item list for compatibility, and `source_entity_id` identifies the source.
   References are tracked per Virtual Layer config entry, including explicit
@@ -1701,6 +1719,34 @@ Virtual Layer provides these services:
 - `virtual_layer.clear_attributes`: clear selected attributes, or all extra
   attributes when no names are supplied
 - `virtual_layer.move`: move a virtual device tracker
+
+### Configuration services for AI and automations (admin only)
+
+These services manage virtual entities through the same validation, source
+helpers, and stable identities as the options flow. They are intended for
+LLM agents (Assist, MCP), scripts, and automations:
+
+- `virtual_layer.list_entities` (response only): Devices, entities, entity
+  keys, sources, supported platforms, and native Jinja property names per
+  platform, so an agent can discover the schema before creating anything.
+- `virtual_layer.create_entity`: `device_name`, `platform`, `name`, optional
+  `entity_id`, `source_entities`, and `options` (any entity-form field).
+  Source-derived helper templates are generated exactly as in the UI.
+- `virtual_layer.update_entity`: identify by `entity_id` or `entity_key`;
+  merge `options`, optionally replace `source_entities`, and choose
+  `helper_policy` (`automatic`, `keep_current`, `force_helper`).
+- `virtual_layer.delete_entity`: remove by `entity_id` or `entity_key`, also
+  for damaged legacy records.
+
+```yaml
+action: virtual_layer.create_entity
+data:
+  device_name: Living Room
+  platform: sensor
+  name: Average temperature
+  source_entities: [sensor.living_temp_1, sensor.living_temp_2]
+response_variable: created
+```
 
 ## Translations and Icons
 

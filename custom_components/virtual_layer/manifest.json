@@ -16,7 +16,7 @@
   "issue_tracker": "https://github.com/hwajin-me/virtual-layer/issues",
   "requirements": [
     "aiofiles",
-    "cronsim==2.7"
+    "cronsim>=2.7,<3"
   ],
-  "version": "1.1.15"
+  "version": "1.1.16"
 }

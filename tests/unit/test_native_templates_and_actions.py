@@ -104,7 +104,8 @@ async def test_light_group_failed_member_does_not_block_other_members(hass):
 
     hass.services.async_register("light", "turn_on", handle)
     await asyncio.gather(entity.async_turn_on(brightness=50), entity.async_turn_on(brightness=200))
-    assert healthy_calls == [50, 200]
+    # Targets arriving within the coalescing window dispatch only the latest level.
+    assert healthy_calls == [200]
     assert entity.extra_state_attributes["command_target"]["brightness"] == 200
     assert entity.extra_state_attributes["command_sources"]["light.broken"]["status"] == "failed"
 

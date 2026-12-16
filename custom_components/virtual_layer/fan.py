@@ -299,6 +299,18 @@ class VirtualFan(VirtualEntity, FanEntity):
             return None
         return round(parsed)
 
+    async def _async_adjust_speed(
+        self, modifier: int, percentage_step: int | None
+    ) -> None:
+        """Move one discrete speed without re-snapping HA's truncated percent."""
+        speed_count = self.speed_count
+        if percentage_step is not None or not speed_count or speed_count <= 0:
+            await super()._async_adjust_speed(modifier, percentage_step)
+            return
+        speed_index = round((self.percentage or 0) * speed_count / 100)
+        speed_index = max(0, min(speed_count, speed_index + modifier))
+        await self.async_set_percentage(round(speed_index * 100 / speed_count))
+
     def _nearest_percentage(self, percentage: int) -> int:
         """Snap a percentage to the speed interval advertised to HA."""
         if percentage == 0 or self._attr_speed_count <= 0:

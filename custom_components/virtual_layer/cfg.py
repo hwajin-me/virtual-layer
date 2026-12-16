@@ -258,35 +258,75 @@ def _meta_group(payload, group_name):
     return {}
 
 
-async def _async_load_json(file_name):
-    _LOGGER.debug("_async_load_json1 file_name for %s", file_name)
+async def _async_offload(hass, func, value):
+    if hass is None:
+        return func(value)
+    return await hass.async_add_executor_job(func, value)
+
+
+class _MetadataReadError(Exception):
+    """The metadata file exists but cannot be trusted."""
+
+
+def _parse_json(contents):
+    return json.loads(contents, parse_constant=lambda _value: None)
+
+
+def _serialize_json(data):
+    serialized = json.dumps(data, indent=4, allow_nan=False)
+    if len(serialized.encode("utf-8")) > MAX_METADATA_BYTES:
+        raise ValueError("Metadata file is too large")
+    return serialized
+
+
+async def _async_read_json(file_name, hass=None):
+    """Read JSON, raising _MetadataReadError for an existing unusable file."""
     try:
         async with aiofiles.open(file_name, 'rb') as meta_file:
-            _LOGGER.debug("_async_load_json2 file_name for %s", file_name)
             contents = await meta_file.read(MAX_METADATA_BYTES + 1)
-            if len(contents) > MAX_METADATA_BYTES:
-                _LOGGER.error("Metadata file is too large: %s", file_name)
-                return {}
-            _LOGGER.debug("_async_load_json3 file_name for %s", file_name)
-            return json.loads(
-                contents,
-                parse_constant=lambda _value: None,
-            )
     except FileNotFoundError:
         _LOGGER.debug("json file does not exist: %s", file_name)
         return {}
-    except (OSError, ValueError, RecursionError):
+    except OSError as err:
+        raise _MetadataReadError(str(err)) from err
+    if len(contents) > MAX_METADATA_BYTES:
+        raise _MetadataReadError("Metadata file is too large")
+    try:
+        # Parsing up to 10 MiB must not stall the event loop.
+        return await _async_offload(hass, _parse_json, contents)
+    except (ValueError, RecursionError) as err:
+        raise _MetadataReadError(str(err)) from err
+
+
+async def _async_load_json(file_name, hass=None):
+    try:
+        return await _async_read_json(file_name, hass)
+    except _MetadataReadError:
         _LOGGER.exception("Unable to load json file: %s", file_name)
         return {}
 
 
-async def _async_save_json(file_name, data):
-    _LOGGER.debug("_async_save_json1 file_name for %s", file_name)
+async def _async_load_json_for_update(file_name, hass=None):
+    """Load before a rewrite; quarantine an unreadable file instead of losing it."""
+    try:
+        return await _async_read_json(file_name, hass)
+    except _MetadataReadError:
+        quarantine = f"{file_name}.corrupt-{uuid.uuid4().hex}"
+        _LOGGER.error(
+            "Metadata file %s is unreadable; preserving it as %s", file_name, quarantine,
+        )
+        try:
+            await aiofiles.os.replace(file_name, quarantine)
+        except OSError as err:
+            # Never overwrite data that could not be preserved.
+            raise _MetadataReadError(str(err)) from err
+        return {}
+
+
+async def _async_save_json(file_name, data, hass=None):
     temporary_file_name = f"{file_name}.{uuid.uuid4().hex}.tmp"
     try:
-        serialized = json.dumps(data, indent=4, allow_nan=False)
-        if len(serialized.encode("utf-8")) > MAX_METADATA_BYTES:
-            raise ValueError("Metadata file is too large")
+        serialized = await _async_offload(hass, _serialize_json, data)
         directory = os.path.dirname(file_name)
         if directory:
             await aiofiles.os.makedirs(directory, exist_ok=True)
@@ -307,7 +347,7 @@ async def _load_meta_data(hass, group_name: str):
     """Read in meta data for a particular group.
     """
     async with _meta_lock:
-        data = await _async_load_json(default_meta_file(hass))
+        data = await _async_load_json(default_meta_file(hass), hass)
         return _meta_group(data, group_name)
 
 
@@ -317,9 +357,12 @@ async def _save_meta_data(hass, group_name, meta_data):
     async with _meta_lock:
 
         # Read in current meta data
-        payload, devices = _meta_payload_and_devices(
-            await _async_load_json(default_meta_file(hass)),
-        )
+        try:
+            current = await _async_load_json_for_update(default_meta_file(hass), hass)
+        except _MetadataReadError:
+            _LOGGER.error("Skipping metadata update; the existing file could not be preserved")
+            return
+        payload, devices = _meta_payload_and_devices(current)
 
         # Update (or add) the group piece.
         _LOGGER.debug("Updating metadata for Device group %s", group_name)
@@ -330,7 +373,7 @@ async def _save_meta_data(hass, group_name, meta_data):
         # Write it back out.
         payload[ATTR_VERSION] = STORAGE_VERSION
         payload[ATTR_DEVICES] = devices
-        await _async_save_json(default_meta_file(hass), payload)
+        await _async_save_json(default_meta_file(hass), payload, hass)
 
 
 async def _delete_meta_data(hass, group_name):
@@ -339,9 +382,12 @@ async def _delete_meta_data(hass, group_name):
     async with _meta_lock:
 
         # Read in current meta data
-        payload, devices = _meta_payload_and_devices(
-            await _async_load_json(default_meta_file(hass)),
-        )
+        try:
+            current = await _async_load_json_for_update(default_meta_file(hass), hass)
+        except _MetadataReadError:
+            _LOGGER.error("Skipping metadata update; the existing file could not be preserved")
+            return
+        payload, devices = _meta_payload_and_devices(current)
 
         # Delete the group piece.
         _LOGGER.debug("Deleting metadata for Device group %s", group_name)
@@ -350,7 +396,7 @@ async def _delete_meta_data(hass, group_name):
         # Write it back out.
         payload[ATTR_VERSION] = STORAGE_VERSION
         payload[ATTR_DEVICES] = devices
-        await _async_save_json(default_meta_file(hass), payload)
+        await _async_save_json(default_meta_file(hass), payload, hass)
 
 
 async def _rename_meta_data(hass, old_group_name, new_group_name):
@@ -359,9 +405,12 @@ async def _rename_meta_data(hass, old_group_name, new_group_name):
         return
 
     async with _meta_lock:
-        payload, devices = _meta_payload_and_devices(
-            await _async_load_json(default_meta_file(hass)),
-        )
+        try:
+            current = await _async_load_json_for_update(default_meta_file(hass), hass)
+        except _MetadataReadError:
+            _LOGGER.error("Skipping metadata update; the existing file could not be preserved")
+            return
+        payload, devices = _meta_payload_and_devices(current)
         old_group = devices.pop(old_group_name, None)
         if old_group is None:
             return
@@ -377,7 +426,7 @@ async def _rename_meta_data(hass, old_group_name, new_group_name):
 
         payload[ATTR_VERSION] = STORAGE_VERSION
         payload[ATTR_DEVICES] = devices
-        await _async_save_json(default_meta_file(hass), payload)
+        await _async_save_json(default_meta_file(hass), payload, hass)
 
 
 def _make_original_unique_id(name):
@@ -1059,6 +1108,36 @@ class BlendedCfg:
         self._orphaned_entities = {}
         self._devices = []
         self._entities = {}
+        self._repaired_entity_keys = {}
+
+    @property
+    def repaired_entity_keys(self):
+        """Identity keys derived for keyless or duplicate legacy entities."""
+        return self._repaired_entity_keys
+
+    def options_with_repaired_entity_keys(self):
+        """Return options with derived keys persisted, or None if nothing changes.
+
+        Index-derived legacy keys shift when an earlier entity is deleted, so
+        they must be stored once to keep unique IDs stable. Idempotent.
+        """
+        if not self._repaired_entity_keys:
+            return None
+        options = copy.deepcopy(dict(self._options))
+        devices = options.get(ATTR_DEVICES)
+        if not isinstance(devices, dict):
+            return None
+        changed = False
+        for device_key, repaired in self._repaired_entity_keys.items():
+            entities = devices.get(device_key)
+            if not isinstance(entities, list):
+                continue
+            for index, entity_key in repaired.items():
+                if index < len(entities) and isinstance(entities[index], dict):
+                    if entities[index].get(ATTR_ENTITY_KEY) != entity_key:
+                        entities[index][ATTR_ENTITY_KEY] = entity_key
+                        changed = True
+        return options if changed else None
 
     def _reserve_entity_id(self, platform, entity_id, unique_id):
         """Reserve an entity registry id before platform setup can race."""
@@ -1568,6 +1647,7 @@ class BlendedCfg:
 
     async def async_load(self):
         meta_data = await _load_meta_data(self._hass, self._group_name)
+        loaded_meta_data = copy.deepcopy(meta_data)
         devices = _as_dict(copy.deepcopy(self._options.get(ATTR_DEVICES, {})), "entry devices")
         device_attributes = _as_dict(
             copy.deepcopy(self._options.get(ATTR_DEVICE_ATTRIBUTES, {})),
@@ -1653,6 +1733,7 @@ class BlendedCfg:
                     name = f"{device_name} {_make_suffix(platform, device_class)}"
                 if entity_key is None:
                     entity_key = _make_legacy_entity_key(device_name, index, platform, name)
+                    self._repaired_entity_keys.setdefault(device_key, {})[index] = entity_key
                 elif entity_key in seen_entity_keys:
                     _LOGGER.warning(
                         "Duplicate entity key %s for device %s at index %s; repairing metadata identity",
@@ -1661,6 +1742,7 @@ class BlendedCfg:
                         index,
                     )
                     entity_key = _make_legacy_entity_key(device_name, index, platform, name)
+                    self._repaired_entity_keys.setdefault(device_key, {})[index] = entity_key
                     changed = True
                 seen_entity_keys.add(entity_key)
 
@@ -1848,7 +1930,8 @@ class BlendedCfg:
             changed = True
 
         # Make sure changes are kept.
-        if changed:
+        # Rewrite only when the stored identities actually differ.
+        if changed and self._meta_data != loaded_meta_data:
             await _save_meta_data(self._hass, self._group_name, self._meta_data)
 
         _LOGGER.debug(

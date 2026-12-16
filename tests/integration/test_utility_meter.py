@@ -523,11 +523,11 @@ async def test_previous_month_same_time_companion_reads_recorder(recorder_mock, 
         assert calls and calls[0][2] == ["sensor.billing"]
         registry = er.async_get(hass)
         assert registry.async_get("sensor.billing").device_id == registry.async_get(comparison.entity_id).device_id
-        clock.tick(timedelta(minutes=1))
+        clock.tick(timedelta(minutes=5))
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
         assert len(calls) >= 2
-        assert calls[-1][0] == calls[0][0] + timedelta(minutes=1)
+        assert calls[-1][0] == calls[0][0] + timedelta(minutes=5)
         assert await hass.config_entries.async_reload(entry.entry_id)
 
 

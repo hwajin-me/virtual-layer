@@ -78,10 +78,14 @@ def test_thermal_history_accumulates_decays_and_resets_after_gaps():
     history.observe(1000, 20, 50, True)
     values = history.observe(1060, 20.2, 50, True)
     assert values["heating_elapsed_minutes"] == 1
-    assert values["room_temperature_rate"] == pytest.approx(0.2)
+    # One quantized 0.1-0.2 °C step over a minute is noise, not a trend.
+    assert values["room_temperature_rate"] == 0
     assert 0 < values["heat_accumulation"] < 30
+    for minute in range(2, 6):
+        values = history.observe(1000 + 60 * minute, 20 + 0.2 * minute, 50, True)
+    assert values["room_temperature_rate"] == pytest.approx(0.2)
     previous = history.accumulation
-    history.observe(1120, 20.2, 50, False)
+    history.observe(1360, 21.0, 50, False)
     assert history.heating_minutes == 0
     assert 0 < history.accumulation < previous
     history.observe(5000, 25, 50, True)
@@ -434,3 +438,60 @@ async def test_dynamic_flow_rejects_invalid_jinja(hass):
     defaults[bc.FORMULA] = "{{ temperature + }}"
     with pytest.raises(InvalidTemplate):
         await _async_build_entity_config(hass, defaults)
+
+
+@pytest.mark.parametrize(
+    ("outdoor_id", "state", "attributes"),
+    [
+        ("sensor.outdoor", "-10", {"unit_of_measurement": "°C"}),
+        ("sensor.outdoor", "14", {"unit_of_measurement": "°F"}),
+        ("weather.home", "snowy", {"temperature": -10, "temperature_unit": "°C"}),
+    ],
+)
+async def test_floor_weather_curve_and_upward_ramp(hass, outdoor_id, state, attributes):
+    """Weather compensation feeds the formula; rises are ramp limited."""
+    hass.states.async_set(outdoor_id, state, attributes)
+    boiler = entity(
+        hass,
+        floor_compensation_enabled=True,
+        outdoor_temperature_entity_id=outdoor_id,
+        **{bc.FORMULA: "{{ weather_water_temperature }}"},
+    )
+    calls = []
+    hass.services.async_register(
+        "climate", "set_temperature", lambda call: calls.append(call)
+    )
+    await boiler.async_set_temperature(temperature=26)
+    await boiler._async_boiler_update(1000)
+    # 40 - 0.5 * (-10 °C) = 45 °C, but the default ramp allows 0.5 °C/min.
+    assert calls and calls[-1].data["temperature"] == 40.5
+    source(hass, temperature=40.5)  # the boiler accepted the command
+    await boiler._async_boiler_update(1240)
+    assert calls[-1].data["temperature"] == 42.5  # 4 minutes x 0.5 °C/min
+
+
+async def test_floor_cycle_pause_resumes_but_manual_off_wins(hass):
+    """An automatic floor-cycle off must not lock control; a user off must."""
+    from homeassistant.components.climate import HVACMode
+
+    boiler = entity(hass, floor_compensation_enabled=True, cycle_mode_writes=True)
+    calls = []
+    for service in ("set_temperature", "set_hvac_mode"):
+        hass.services.async_register(
+            "climate", service, lambda call: calls.append(call)
+        )
+    await boiler.async_set_temperature(temperature=26)
+    # Simulate an automatic pause: source switched off by the controller and
+    # the generated HVAC template mirrored it into the virtual entity.
+    boiler._floor_mode_off = True
+    boiler._floor_heat_intent = True
+    source(hass, state="off")
+    boiler._attr_hvac_mode = HVACMode.OFF
+    await boiler._async_boiler_update(1000)
+    assert calls  # control continues: it may resume heat and/or retarget water
+
+    calls.clear()
+    boiler._observe_user_command("set_hvac_mode", (HVACMode.OFF,), {})
+    await boiler._async_boiler_update(1200)
+    assert calls == []
+    assert boiler._floor_mode_off is False

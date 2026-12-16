@@ -448,7 +448,20 @@
               "configure_air_quality_rules": "공기질 판정 기준 직접 설정",
               "air_quality_per_source": "소스별 1:1 공기질 센서 생성",
               "configure_air_quality_sources": "원본별 공기질 세부 설정",
-              "polygon_catalog_ids": "공용 구역 모음"
+              "polygon_catalog_ids": "공용 구역 모음",
+              "floor_compensation_enabled": "온돌 난방 보정",
+              "slab_lag_minutes": "바닥 지연 시간(분)",
+              "stop_margin": "정지 여유(°C)",
+              "min_on_minutes": "최소 난방 시간",
+              "min_off_minutes": "최소 휴지 시간",
+              "restart_band": "재시작 온도차(°C)",
+              "cycle_mode_writes": "주기 모드 변경 허용",
+              "outdoor_temperature_entity_id": "외기 온도 센서",
+              "water_at_0c": "외기 0°C 출수 온도",
+              "weather_slope": "외기 보정 기울기",
+              "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
+              "room_aggregation": "실내 온도 집계",
+              "room_weights": "실내 센서 가중치"
             },
             "data_description": {
               "polygon_geojson_json": "이름이 지정된 Polygon 또는 MultiPolygon Feature를 포함하는 선택 GeoJSON FeatureCollection입니다. device_tracker에서만 사용합니다.",
@@ -499,7 +512,20 @@
               "configure_air_quality_rules": "PM1.0·PM2.5·PM4·PM10·라돈·포름알데히드·CO₂·CO·NO₂·오존·SO₂·NO·N₂O·벤젠·암모니아·황화수소·TVOC/eTVOC(질량/ppm·ppb) 측정값을 개별 기본 프로필로 판정하고 유효한 등급 중 가장 나쁜 등급을 사용합니다. 원본 등급과 AQI도 지원합니다. 지원하지 않는 항목·단위는 unknown입니다. 기본 구간은 순간값 표시용이며 공식 건강 기준이나 노출시간 평가가 아닙니다. good은 안전을 보증하지 않습니다. PM4는 PM2.5 구간을 차용한 표시용 참고값, N₂O는 직업 노출 기준과 무관한 자체 표시 구간을 사용합니다. 생성된 템플릿에서 적용 역치를 확인·수정하거나 체크하여 직접 판정 기준을 설정하세요. 원본 sensor는 변경하지 않습니다.",
               "air_quality_per_source": "종합 공기질과 원본 센서를 유지하면서 이 Device에 각 소스만 판정하는 등급 센서를 추가합니다. 각 센서의 자동 프로필을 사용하며 미지원 측정값은 unknown입니다. Matterbridge Air Quality Regex와 endpoint 그룹 설정은 별도로 필요합니다.",
               "configure_air_quality_sources": "원본 센서는 유지됩니다. 합산 측정값 또는 각 원본별로 단위·속성·5개 역치·6개 등급·수식을 설정합니다. 서로 다른 오염물질은 평균하지 않고 최악 등급을 사용합니다.",
-              "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요."
+              "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요.",
+              "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
+              "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+              "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
+              "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
+              "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
+              "restart_band": "유효 목표보다 0.1–2°C 낮으면 재시작합니다.",
+              "cycle_mode_writes": "온돌 제어 주기에 모드 변경을 허용합니다.",
+              "outdoor_temperature_entity_id": "선택적 외기 센서 ID. 비우면 외기 입력을 사용하지 않습니다.",
+              "water_at_0c": "외기 0°C 기준 출수 온도: 20–70°C.",
+              "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
+              "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
+              "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
+              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
             }
           },
           "native_value_templates": {
@@ -1014,14 +1040,40 @@
           "boiler_temperature_calibration_template": "기본 실내→온수 변환식",
           "boiler_temperature_calibration_enabled": "실내→온수 변환식 적용",
           "boiler_dynamic_control": "보일러 동적 보정 사용",
-          "boiler_dynamic_template": "동적 난방수 목표 온도 수식"
+          "boiler_dynamic_template": "동적 난방수 목표 온도 수식",
+          "floor_compensation_enabled": "온돌 난방 보정",
+          "slab_lag_minutes": "바닥 지연 시간(분)",
+          "stop_margin": "정지 여유(°C)",
+          "min_on_minutes": "최소 난방 시간",
+          "min_off_minutes": "최소 휴지 시간",
+          "restart_band": "재시작 온도차(°C)",
+          "cycle_mode_writes": "주기 모드 변경 허용",
+          "outdoor_temperature_entity_id": "외기 온도 센서",
+          "water_at_0c": "외기 0°C 출수 온도",
+          "weather_slope": "외기 보정 기울기",
+          "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
+          "room_aggregation": "실내 온도 집계",
+          "room_weights": "실내 센서 가중치"
         },
         "data_description": {
           "use_template_helper": "켜면 상태값, 사용 가능 여부, 아이콘, 속성 및 도메인별 고유 속성 템플릿을 자동 생성합니다. 끄면 선택한 원본 엔티티, 현재 상태와 메타데이터만 가져오고 템플릿은 생성하지 않습니다.",
           "boiler_temperature_calibration_template": "기본 변환만 수행합니다: temperature * 1.5 + 2.5 (실내 25°C → 온수 40°C, 27°C → 43°C). 이 식은 동적 보정식이 아닙니다. 결과는 아래 동적 수식의 base_water_temperature로 전달됩니다. 동적 보정 비활성화 시 온도 설정 명령 때 계산합니다. 저장된 사용자 수식은 보존합니다.",
           "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다.",
           "boiler_dynamic_control": "보일러 climate 소스 1개에 대한 주기적 보정을 활성화합니다. 보일러+에어컨 복합 소스는 지원하지 않습니다. 다음 화면에서 실내 온도 센서를 선택하고 가상 온도 단위는 섭씨로 설정하세요. 보일러 current_temperature는 온수 온도여야 합니다. 온도 명령은 동적 제어가 담당하고 전원·모드 액션은 유지합니다.",
-          "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요."
+          "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요.",
+          "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
+          "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+          "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
+          "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
+          "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
+          "restart_band": "유효 목표보다 0.1–2°C 낮으면 재시작합니다.",
+          "cycle_mode_writes": "온돌 제어 주기에 모드 변경을 허용합니다.",
+          "outdoor_temperature_entity_id": "선택적 외기 센서 ID. 비우면 외기 입력을 사용하지 않습니다.",
+          "water_at_0c": "외기 0°C 기준 출수 온도: 20–70°C.",
+          "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
+          "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
+          "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
+          "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
         }
       },
       "matter_fan_levels": {
@@ -1547,6 +1599,8 @@
       "invalid_domain_options": "선택한 엔티티 도메인에 맞는 옵션을 입력하세요.",
       "device_not_found": "선택한 가상 Device를 찾지 못했습니다.",
       "entity_not_found": "선택한 가상 엔티티를 찾지 못했습니다.",
+      "entity_changed": "선택한 엔티티가 변경되었습니다. 다시 선택하세요.",
+      "device_changed": "Device 정보가 변경되었습니다. 최신 값을 확인하세요.",
       "no_devices": "관리할 가상 Device가 없습니다.",
       "no_entities": "이 장치에는 수정할 가상 엔티티가 없습니다.",
       "required": "필수 항목입니다.",
@@ -1892,6 +1946,18 @@
           "device_via_device_id": "이 가상 Device가 연결된 상위 장치입니다."
         }
       },
+      "move_entities": {
+        "title": "엔티티 이동",
+        "description": "엔티티와 대상 Device를 선택하세요.",
+        "data": {
+          "entity_keys": "엔티티",
+          "device_name": "대상 Device"
+        },
+        "data_description": {
+          "entity_keys": "고유 ID를 유지하며 이동할 엔티티입니다.",
+          "device_name": "기존 Device를 선택하거나 새 이름을 입력하세요."
+        }
+      },
       "delete_entities": {
         "title": "가상 엔티티 삭제",
         "description": "삭제할 가상 엔티티를 하나 이상 선택하세요.",
@@ -2088,7 +2154,20 @@
               "configure_air_quality_rules": "공기질 판정 기준 직접 설정",
               "air_quality_per_source": "소스별 1:1 공기질 센서 생성",
               "configure_air_quality_sources": "원본별 공기질 세부 설정",
-              "polygon_catalog_ids": "공용 구역 모음"
+              "polygon_catalog_ids": "공용 구역 모음",
+              "floor_compensation_enabled": "온돌 난방 보정",
+              "slab_lag_minutes": "바닥 지연 시간(분)",
+              "stop_margin": "정지 여유(°C)",
+              "min_on_minutes": "최소 난방 시간",
+              "min_off_minutes": "최소 휴지 시간",
+              "restart_band": "재시작 온도차(°C)",
+              "cycle_mode_writes": "주기 모드 변경 허용",
+              "outdoor_temperature_entity_id": "외기 온도 센서",
+              "water_at_0c": "외기 0°C 출수 온도",
+              "weather_slope": "외기 보정 기울기",
+              "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
+              "room_aggregation": "실내 온도 집계",
+              "room_weights": "실내 센서 가중치"
             },
             "data_description": {
               "polygon_geojson_json": "이름이 지정된 Polygon 또는 MultiPolygon Feature를 포함하는 선택 GeoJSON FeatureCollection입니다. device_tracker에서만 사용합니다.",
@@ -2139,7 +2218,20 @@
               "configure_air_quality_rules": "PM1.0·PM2.5·PM4·PM10·라돈·포름알데히드·CO₂·CO·NO₂·오존·SO₂·NO·N₂O·벤젠·암모니아·황화수소·TVOC/eTVOC(질량/ppm·ppb) 측정값을 개별 기본 프로필로 판정하고 유효한 등급 중 가장 나쁜 등급을 사용합니다. 원본 등급과 AQI도 지원합니다. 지원하지 않는 항목·단위는 unknown입니다. 기본 구간은 순간값 표시용이며 공식 건강 기준이나 노출시간 평가가 아닙니다. good은 안전을 보증하지 않습니다. PM4는 PM2.5 구간을 차용한 표시용 참고값, N₂O는 직업 노출 기준과 무관한 자체 표시 구간을 사용합니다. 생성된 템플릿에서 적용 역치를 확인·수정하거나 체크하여 직접 판정 기준을 설정하세요. 원본 sensor는 변경하지 않습니다.",
               "air_quality_per_source": "종합 공기질과 원본 센서를 유지하면서 이 Device에 각 소스만 판정하는 등급 센서를 추가합니다. 각 센서의 자동 프로필을 사용하며 미지원 측정값은 unknown입니다. Matterbridge Air Quality Regex와 endpoint 그룹 설정은 별도로 필요합니다.",
               "configure_air_quality_sources": "원본 센서는 유지됩니다. 합산 측정값 또는 각 원본별로 단위·속성·5개 역치·6개 등급·수식을 설정합니다. 서로 다른 오염물질은 평균하지 않고 최악 등급을 사용합니다.",
-              "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요."
+              "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요.",
+              "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
+              "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+              "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
+              "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
+              "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
+              "restart_band": "유효 목표보다 0.1–2°C 낮으면 재시작합니다.",
+              "cycle_mode_writes": "온돌 제어 주기에 모드 변경을 허용합니다.",
+              "outdoor_temperature_entity_id": "선택적 외기 센서 ID. 비우면 외기 입력을 사용하지 않습니다.",
+              "water_at_0c": "외기 0°C 기준 출수 온도: 20–70°C.",
+              "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
+              "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
+              "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
+              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
             }
           },
           "native_value_templates": {
@@ -2664,14 +2756,40 @@
           "boiler_temperature_calibration_template": "기본 실내→온수 변환식",
           "boiler_dynamic_control": "보일러 동적 보정 사용",
           "boiler_dynamic_template": "동적 난방수 목표 온도 수식",
-          "boiler_temperature_calibration_enabled": "실내→온수 변환식 적용"
+          "boiler_temperature_calibration_enabled": "실내→온수 변환식 적용",
+          "floor_compensation_enabled": "온돌 난방 보정",
+          "slab_lag_minutes": "바닥 지연 시간(분)",
+          "stop_margin": "정지 여유(°C)",
+          "min_on_minutes": "최소 난방 시간",
+          "min_off_minutes": "최소 휴지 시간",
+          "restart_band": "재시작 온도차(°C)",
+          "cycle_mode_writes": "주기 모드 변경 허용",
+          "outdoor_temperature_entity_id": "외기 온도 센서",
+          "water_at_0c": "외기 0°C 출수 온도",
+          "weather_slope": "외기 보정 기울기",
+          "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
+          "room_aggregation": "실내 온도 집계",
+          "room_weights": "실내 센서 가중치"
         },
         "data_description": {
           "helper_update_mode": "자동 판별은 직접 수정한 template을 보존하고 수정하지 않은 helper만 다시 만듭니다. 현재 상태 유지는 helper를 사용하지 않고 모든 template을 그대로 둡니다. 강제 적용은 생성된 template과 custom template을 모두 선택한 source 기준으로 교체합니다.",
           "boiler_temperature_calibration_template": "기본 변환만 수행합니다: temperature * 1.5 + 2.5 (실내 25°C → 온수 40°C, 27°C → 43°C). 이 식은 동적 보정식이 아닙니다. 결과는 아래 동적 수식의 base_water_temperature로 전달됩니다. 동적 보정 비활성화 시 온도 설정 명령 때 계산합니다. 저장된 사용자 수식은 보존합니다.",
           "boiler_dynamic_control": "보일러 climate 소스 1개에 대한 주기적 보정을 활성화합니다. 보일러+에어컨 복합 소스는 지원하지 않습니다. 다음 화면에서 실내 온도 센서를 선택하고 가상 온도 단위는 섭씨로 설정하세요. 보일러 current_temperature는 온수 온도여야 합니다. 온도 명령은 동적 제어가 담당하고 전원·모드 액션은 유지합니다.",
           "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요.",
-          "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다."
+          "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다.",
+          "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
+          "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+          "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
+          "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
+          "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
+          "restart_band": "유효 목표보다 0.1–2°C 낮으면 재시작합니다.",
+          "cycle_mode_writes": "온돌 제어 주기에 모드 변경을 허용합니다.",
+          "outdoor_temperature_entity_id": "선택적 외기 센서 ID. 비우면 외기 입력을 사용하지 않습니다.",
+          "water_at_0c": "외기 0°C 기준 출수 온도: 20–70°C.",
+          "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
+          "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
+          "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
+          "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
         }
       },
       "entity_helper": {
@@ -2682,14 +2800,40 @@
           "boiler_temperature_calibration_template": "기본 실내→온수 변환식",
           "boiler_dynamic_control": "보일러 동적 보정 사용",
           "boiler_dynamic_template": "동적 난방수 목표 온도 수식",
-          "boiler_temperature_calibration_enabled": "실내→온수 변환식 적용"
+          "boiler_temperature_calibration_enabled": "실내→온수 변환식 적용",
+          "floor_compensation_enabled": "온돌 난방 보정",
+          "slab_lag_minutes": "바닥 지연 시간(분)",
+          "stop_margin": "정지 여유(°C)",
+          "min_on_minutes": "최소 난방 시간",
+          "min_off_minutes": "최소 휴지 시간",
+          "restart_band": "재시작 온도차(°C)",
+          "cycle_mode_writes": "주기 모드 변경 허용",
+          "outdoor_temperature_entity_id": "외기 온도 센서",
+          "water_at_0c": "외기 0°C 출수 온도",
+          "weather_slope": "외기 보정 기울기",
+          "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
+          "room_aggregation": "실내 온도 집계",
+          "room_weights": "실내 센서 가중치"
         },
         "data_description": {
           "use_template_helper": "켜면 상태값, 사용 가능 여부, 아이콘, 속성 및 도메인별 고유 속성 템플릿을 자동 생성합니다. 끄면 선택한 원본 엔티티, 현재 상태와 메타데이터만 가져오고 템플릿은 생성하지 않습니다.",
           "boiler_temperature_calibration_template": "기본 변환만 수행합니다: temperature * 1.5 + 2.5 (실내 25°C → 온수 40°C, 27°C → 43°C). 이 식은 동적 보정식이 아닙니다. 결과는 아래 동적 수식의 base_water_temperature로 전달됩니다. 동적 보정 비활성화 시 온도 설정 명령 때 계산합니다. 저장된 사용자 수식은 보존합니다.",
           "boiler_dynamic_control": "보일러 climate 소스 1개에 대한 주기적 보정을 활성화합니다. 보일러+에어컨 복합 소스는 지원하지 않습니다. 다음 화면에서 실내 온도 센서를 선택하고 가상 온도 단위는 섭씨로 설정하세요. 보일러 current_temperature는 온수 온도여야 합니다. 온도 명령은 동적 제어가 담당하고 전원·모드 액션은 유지합니다.",
           "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요.",
-          "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다."
+          "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다.",
+          "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
+          "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+          "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
+          "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
+          "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
+          "restart_band": "유효 목표보다 0.1–2°C 낮으면 재시작합니다.",
+          "cycle_mode_writes": "온돌 제어 주기에 모드 변경을 허용합니다.",
+          "outdoor_temperature_entity_id": "선택적 외기 센서 ID. 비우면 외기 입력을 사용하지 않습니다.",
+          "water_at_0c": "외기 0°C 기준 출수 온도: 20–70°C.",
+          "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
+          "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
+          "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
+          "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
         }
       },
       "matter_fan_levels": {
@@ -2900,7 +3044,20 @@
               "configure_air_quality_rules": "공기질 판정 기준 직접 설정",
               "air_quality_per_source": "소스별 1:1 공기질 센서 생성",
               "configure_air_quality_sources": "원본별 공기질 세부 설정",
-              "polygon_catalog_ids": "공용 구역 모음"
+              "polygon_catalog_ids": "공용 구역 모음",
+              "floor_compensation_enabled": "온돌 난방 보정",
+              "slab_lag_minutes": "바닥 지연 시간(분)",
+              "stop_margin": "정지 여유(°C)",
+              "min_on_minutes": "최소 난방 시간",
+              "min_off_minutes": "최소 휴지 시간",
+              "restart_band": "재시작 온도차(°C)",
+              "cycle_mode_writes": "주기 모드 변경 허용",
+              "outdoor_temperature_entity_id": "외기 온도 센서",
+              "water_at_0c": "외기 0°C 출수 온도",
+              "weather_slope": "외기 보정 기울기",
+              "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
+              "room_aggregation": "실내 온도 집계",
+              "room_weights": "실내 센서 가중치"
             },
             "data_description": {
               "polygon_geojson_json": "이름이 지정된 Polygon 또는 MultiPolygon Feature를 포함하는 선택 GeoJSON FeatureCollection입니다. device_tracker에서만 사용합니다.",
@@ -2951,7 +3108,20 @@
               "configure_air_quality_rules": "PM1.0·PM2.5·PM4·PM10·라돈·포름알데히드·CO₂·CO·NO₂·오존·SO₂·NO·N₂O·벤젠·암모니아·황화수소·TVOC/eTVOC(질량/ppm·ppb) 측정값을 개별 기본 프로필로 판정하고 유효한 등급 중 가장 나쁜 등급을 사용합니다. 원본 등급과 AQI도 지원합니다. 지원하지 않는 항목·단위는 unknown입니다. 기본 구간은 순간값 표시용이며 공식 건강 기준이나 노출시간 평가가 아닙니다. good은 안전을 보증하지 않습니다. PM4는 PM2.5 구간을 차용한 표시용 참고값, N₂O는 직업 노출 기준과 무관한 자체 표시 구간을 사용합니다. 생성된 템플릿에서 적용 역치를 확인·수정하거나 체크하여 직접 판정 기준을 설정하세요. 원본 sensor는 변경하지 않습니다.",
               "air_quality_per_source": "종합 공기질과 원본 센서를 유지하면서 이 Device에 각 소스만 판정하는 등급 센서를 추가합니다. 각 센서의 자동 프로필을 사용하며 미지원 측정값은 unknown입니다. Matterbridge Air Quality Regex와 endpoint 그룹 설정은 별도로 필요합니다.",
               "configure_air_quality_sources": "원본 센서는 유지됩니다. 합산 측정값 또는 각 원본별로 단위·속성·5개 역치·6개 등급·수식을 설정합니다. 서로 다른 오염물질은 평균하지 않고 최악 등급을 사용합니다.",
-              "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요."
+              "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요.",
+              "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
+              "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+              "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
+              "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
+              "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
+              "restart_band": "유효 목표보다 0.1–2°C 낮으면 재시작합니다.",
+              "cycle_mode_writes": "온돌 제어 주기에 모드 변경을 허용합니다.",
+              "outdoor_temperature_entity_id": "선택적 외기 센서 ID. 비우면 외기 입력을 사용하지 않습니다.",
+              "water_at_0c": "외기 0°C 기준 출수 온도: 20–70°C.",
+              "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
+              "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
+              "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
+              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
             }
           },
           "native_value_templates": {
@@ -4232,6 +4402,7 @@
     },
     "options_action": {
       "options": {
+        "move_entities": "엔티티 이동",
         "camera_patrol": "카메라 순찰 위치 설정",
         "add_entity": "가상 엔티티 추가",
         "copy_entity": "가상 엔티티 복사",
@@ -4531,9 +4702,108 @@
         "presence_fusion": "Presence Fusion — 사람 위치 추적",
         "geojson_group": "GeoJson Device Group"
       }
+    },
+    "boiler_room_aggregation": {
+      "options": {
+        "average": "방 센서 평균",
+        "coldest": "가장 추운 방 기준",
+        "weighted": "가중 평균"
+      }
     }
   },
   "services": {
+    "create_entity": {
+      "name": "엔티티 생성",
+      "description": "UI 검증 처리로 엔티티를 생성합니다. 관리자 권한이 필요합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "설정 항목 ID",
+          "description": "선택적인 Virtual Layer 설정 항목 ID입니다."
+        },
+        "device_name": {
+          "name": "기기 이름",
+          "description": "이름으로 기기를 선택하거나 생성합니다."
+        },
+        "platform": {
+          "name": "플랫폼",
+          "description": "list_entities의 supported_platforms에 있는 엔티티 도메인입니다."
+        },
+        "name": {
+          "name": "이름",
+          "description": "엔티티 표시 이름입니다."
+        },
+        "entity_id": {
+          "name": "엔티티 ID",
+          "description": "생성하거나 관리할 명시적 엔티티 ID입니다."
+        },
+        "source_entities": {
+          "name": "소스",
+          "description": "UI와 동일한 도우미를 생성할 소스 엔티티입니다."
+        },
+        "options": {
+          "name": "옵션",
+          "description": "icon, value_template, native_value_templates 등 엔티티 양식 필드의 매핑입니다. 수정 시 생략한 필드는 유지됩니다."
+        }
+      }
+    },
+    "update_entity": {
+      "name": "엔티티 수정",
+      "description": "ID 또는 고정 키로 엔티티를 수정합니다. 관리자 권한이 필요합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "설정 항목 ID",
+          "description": "선택적인 Virtual Layer 설정 항목 ID입니다."
+        },
+        "entity_id": {
+          "name": "엔티티 ID",
+          "description": "생성하거나 관리할 명시적 엔티티 ID입니다."
+        },
+        "entity_key": {
+          "name": "엔티티 키",
+          "description": "create_entity 또는 list_entities가 반환한 고정 키입니다."
+        },
+        "source_entities": {
+          "name": "소스",
+          "description": "UI와 동일한 도우미를 생성할 소스 엔티티입니다."
+        },
+        "options": {
+          "name": "옵션",
+          "description": "icon, value_template, native_value_templates 등 엔티티 양식 필드의 매핑입니다. 수정 시 생략한 필드는 유지됩니다."
+        },
+        "helper_policy": {
+          "name": "도우미 정책",
+          "description": "automatic은 사용자 수정 필드를, keep_current는 템플릿을 유지합니다. force_helper는 도우미를 다시 생성합니다."
+        }
+      }
+    },
+    "delete_entity": {
+      "name": "엔티티 삭제",
+      "description": "손상된 설정을 포함하여 엔티티를 삭제합니다. 관리자 권한이 필요합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "설정 항목 ID",
+          "description": "선택적인 Virtual Layer 설정 항목 ID입니다."
+        },
+        "entity_id": {
+          "name": "엔티티 ID",
+          "description": "생성하거나 관리할 명시적 엔티티 ID입니다."
+        },
+        "entity_key": {
+          "name": "엔티티 키",
+          "description": "create_entity 또는 list_entities가 반환한 고정 키입니다."
+        }
+      }
+    },
+    "list_entities": {
+      "name": "엔티티 목록",
+      "description": "기기, 엔티티, 지원 플랫폼 및 기본 속성 템플릿 이름을 반환합니다. 관리자 권한이 필요합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "설정 항목 ID",
+          "description": "선택적인 Virtual Layer 설정 항목 ID입니다."
+        }
+      }
+    },
     "refresh_source_networkmap": {
       "name": "소스 Zigbee 네트워크 맵 새로고침",
       "description": "선택한 가상 엔티티의 Zigbee2MQTT 소스에 대해 부모 Router와 이웃별 통신 품질을 갱신합니다. 스캔 중 최대 2분간 Zigbee 통신이 느려질 수 있습니다. 요청할 때만 실행하며 브리지별로 2분에 한 번 실행할 수 있습니다."
@@ -4718,6 +4988,30 @@
     }
   },
   "exceptions": {
+    "config_entry_not_found": {
+      "message": "편집 가능한 Virtual Layer 설정 항목을 찾을 수 없습니다."
+    },
+    "entity_not_found": {
+      "message": "엔티티 ID 또는 고정 키로 엔티티 하나를 지정하세요."
+    },
+    "invalid_json": {
+      "message": "엔티티 옵션의 JSON이 올바르지 않습니다."
+    },
+    "invalid_template": {
+      "message": "엔티티 템플릿이 올바르지 않습니다."
+    },
+    "entity_id_used": {
+      "message": "이미 사용 중인 엔티티 ID입니다."
+    },
+    "invalid_entity_id": {
+      "message": "엔티티 ID 또는 소스 참조가 올바르지 않습니다."
+    },
+    "invalid_domain_options": {
+      "message": "옵션이 엔티티 플랫폼에 맞지 않습니다."
+    },
+    "invalid_field_value": {
+      "message": "엔티티 필드가 올바르지 않거나 누락되었습니다."
+    },
     "frigate_mode_timeout": {
       "message": "Frigate 스위치 상태가 10초 안에 확인되지 않아 모드 변경을 중단했습니다. Frigate 스위치 상태를 확인한 뒤 다시 시도하세요."
     }
@@ -4727,9 +5021,15 @@
       "debug": {
         "name": "Debug - {entity_name}",
         "state_attributes": {
-          "debug_result": {"name": "최신 진단 결과"},
-          "debug_expires_at": {"name": "진단 결과 만료 시각"},
-          "virtual_entity_id": {"name": "가상 엔티티"}
+          "debug_result": {
+            "name": "최신 진단 결과"
+          },
+          "debug_expires_at": {
+            "name": "진단 결과 만료 시각"
+          },
+          "virtual_entity_id": {
+            "name": "가상 엔티티"
+          }
         }
       }
     },

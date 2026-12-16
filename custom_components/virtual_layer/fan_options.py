@@ -153,7 +153,10 @@ def _speed_count_from_step(value: Any) -> int | None:
         return None
     if not math.isfinite(step) or step <= 0:
         return None
-    return max(1, round(100 / step))
+    speed_count = 100 / step
+    if not math.isfinite(speed_count) or not 0.5 <= speed_count <= 100:
+        return None
+    return max(1, round(speed_count))
 
 
 def extract_fan_options(attributes: Mapping) -> tuple[dict[str, Any], set[str]]:

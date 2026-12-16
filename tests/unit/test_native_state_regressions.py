@@ -56,7 +56,7 @@ async def test_water_heater_preserves_exact_operation_values(hass, mode):
 def test_water_heater_rejects_invalid_measurements(value):
     entity = water_heater(current_temperature=value)
     assert entity.current_temperature is None
-    entity._attr_current_temperature = 20
+    entity._attr_native_current_temperature = 20
     with pytest.raises(ValueError):
         entity._apply_native_template_value("current_temperature", value)
     assert entity.current_temperature == 20

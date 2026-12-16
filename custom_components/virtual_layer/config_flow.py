@@ -1290,6 +1290,7 @@ def _lowest_light_capability(states: Collection) -> str:
     )
 
 _DOMAIN_OPTION_RESERVED_KEYS = {
+    *bc.FLOOR_DEFAULTS,
     CONF_MATTERBRIDGE_CONTROL_LABEL,
     CONF_MATTERBRIDGE_CONTROLS_ENABLED,
     bc.ENABLED,
@@ -1674,6 +1675,7 @@ def _boiler_feedback_schema(defaults: Mapping[str, Any] | None = None) -> dict:
     """Expose feedback alongside its base calibration in every helper step."""
     defaults = defaults or {}
     return {
+        **_floor_feedback_schema(defaults),
         vol.Optional(
             bc.CALIBRATION_ENABLED,
             default=defaults.get(bc.CALIBRATION_ENABLED, True),
@@ -1685,6 +1687,37 @@ def _boiler_feedback_schema(defaults: Mapping[str, Any] | None = None) -> dict:
             bc.FORMULA, defaults.get(bc.FORMULA, bc.DEFAULT_FORMULA)
         ): TEMPLATE_SELECTOR,
     }
+
+
+def _floor_feedback_schema(defaults):
+    schema = {}
+    for key, default in bc.FLOOR_DEFAULTS.items():
+        marker = vol.Optional(key, default=defaults.get(key, default))
+        if key in bc.FLOOR_BOUNDS:
+            low, high = bc.FLOOR_BOUNDS[key]
+            control = selector.NumberSelector(selector.NumberSelectorConfig(min=low, max=high, step=0.1, mode=selector.NumberSelectorMode.BOX))
+        elif isinstance(default, bool):
+            control = selector.BooleanSelector()
+        elif key == "room_aggregation":
+            control = selector.SelectSelector(selector.SelectSelectorConfig(
+                options=["average", "coldest", "weighted"],
+                translation_key="boiler_room_aggregation",
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            ))
+        elif key == "outdoor_temperature_entity_id":
+            # Sources use entity pickers, not free text (empty means unused).
+            marker = vol.Optional(key, description={
+                "suggested_value": defaults.get(key) or None,
+            })
+            control = selector.EntitySelector(selector.EntitySelectorConfig(
+                domain=["sensor", "weather"],
+            ))
+        elif key == "room_weights":
+            control = selector.ObjectSelector()
+        else:
+            control = selector.TextSelector()
+        schema[marker] = control
+    return schema
 
 
 def _boiler_temperature_calibration_schema(default: bool = False) -> vol.Schema:
@@ -1711,7 +1744,7 @@ def _submitted_boiler_feedback(user_input: Mapping[str, Any]) -> dict:
     """Only explicit feedback edits override existing values/helper policies."""
     return {
         key: user_input[key]
-        for key in (bc.CALIBRATION_ENABLED, bc.ENABLED, bc.FORMULA)
+        for key in (bc.CALIBRATION_ENABLED, bc.ENABLED, bc.FORMULA, *bc.FLOOR_DEFAULTS)
         if key in user_input
     }
 
@@ -3144,15 +3177,22 @@ def _options_schema(options: dict[str, Any]) -> vol.Schema:
     # in Home Assistant's select control: virtual entities first, then virtual
     # Devices, followed by supporting tools.
     actions = [ACTION_ADD_ENTITY]
-    if _entity_choices(options):
+    devices = _options_devices(options)
+    has_entities = any(
+        isinstance(entity, Mapping)
+        for entities in devices.values()
+        for entity in _entity_list_or_empty(entities)
+    )
+    if has_entities:
         actions.append(ACTION_EDIT_ENTITY)
-    if _entity_choices(options, include_invalid=True):
+        actions.append("move_entities")
+    if any(_entity_list_or_empty(entities) for entities in devices.values()):
         actions.append(ACTION_DELETE_ENTITY)
     actions.append(ACTION_COPY_DEVICE)
-    if _options_devices(options):
+    if devices:
         actions.append(ACTION_MANAGE_DEVICES)
         actions.append(ACTION_DELETE_DEVICE)
-    if _entity_choices(options):
+    if has_entities:
         actions.append(ACTION_COPY_ENTITY)
         actions.append(ACTION_REGENERATE_ENTITY_IDS)
     if patrol_camera_choices(options):
@@ -3740,6 +3780,7 @@ def _entity_schema(defaults: dict[str, Any] | None = None, *, hass=None, include
         )
     elif platform == "climate":
         domain_schema[vol.Optional(bc.ENABLED, default=defaults.get(bc.ENABLED, False))] = selector.BooleanSelector()
+        domain_schema.update(_floor_feedback_schema(defaults))
         domain_schema[vol.Optional(bc.FORMULA, default=defaults.get(bc.FORMULA, bc.DEFAULT_FORMULA))] = TEMPLATE_SELECTOR
         room_sensors = _stored_entity_ids(
             defaults.get(CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID)
@@ -5040,6 +5081,18 @@ def _build_entity_config(
             if not isinstance(formula, str) or not formula.strip():
                 raise ValueError("Dynamic boiler formula is required")
             entity[bc.FORMULA] = formula
+            for key, default in bc.FLOOR_DEFAULTS.items():
+                entity[key] = user_input.get(key, default)
+            for key, (low, high) in bc.FLOOR_BOUNDS.items():
+                value = bc.finite(entity[key])
+                if value is None or not low <= value <= high:
+                    raise ValueError("Invalid floor compensation option")
+                entity[key] = value
+            if entity["room_aggregation"] not in {"average", "coldest", "weighted"}:
+                raise ValueError("Invalid room aggregation")
+            weights = entity["room_weights"]
+            if not isinstance(weights, dict) or any(bc.finite(v) is None or not 0 <= float(v) <= 100 for v in weights.values()):
+                raise ValueError("Invalid room weights")
         except (TypeError, ValueError, TemplateError, vol.Invalid) as err:
             raise InvalidDomainOptions from err
         try:
@@ -5483,6 +5536,7 @@ def _build_entity_config(
         # Boiler controls are dedicated UI fields; stale values embedded in
         # legacy advanced options must not override the submitted choices.
         for field_name in (
+            *bc.FLOOR_DEFAULTS,
             bc.CALIBRATION_ENABLED,
             bc.ENABLED,
             bc.FORMULA,
@@ -6104,12 +6158,14 @@ def _mapping_or_empty(value) -> dict[str, Any]:
 
 
 def _options_devices(options: dict[str, Any] | None) -> dict[str, Any]:
-    return _mapping_or_empty(_plain_options(options or {}).get(ATTR_DEVICES, {}))
+    return _mapping_or_empty((options or {}).get(ATTR_DEVICES, {}))
 
 
 def _options_device_attributes(options: dict[str, Any] | None) -> dict[str, Any]:
+    # Copy only the Device metadata subtree, not every stored entity.
+    source = options if isinstance(options, Mapping) else {}
     return _mapping_or_empty(
-        _plain_options(options or {}).get(ATTR_DEVICE_ATTRIBUTES, {}),
+        _plain_options(source.get(ATTR_DEVICE_ATTRIBUTES, {}), _depth=1),
     )
 
 
@@ -6121,13 +6177,44 @@ def _set_device_attributes(
     options: dict[str, Any],
     device_key: str,
     device_config: dict[str, Any] | None,
+    *,
+    preserve_identity: bool = False,
 ) -> None:
     if device_config is None:
         return
     if not isinstance(options.get(ATTR_DEVICE_ATTRIBUTES), Mapping):
         options[ATTR_DEVICE_ATTRIBUTES] = {}
     device_attributes = options.setdefault(ATTR_DEVICE_ATTRIBUTES, {})
-    device_attributes[device_key] = _plain_options(device_config)
+    existing = device_attributes.get(device_key)
+    existing = _plain_options(existing) if isinstance(existing, Mapping) else {}
+    submitted = _plain_options(device_config)
+    merged = dict(existing)
+    for key in _FORM_MANAGED_DEVICE_FIELDS | set(submitted):
+        if preserve_identity and key in (ATTR_DEVICE_ID, CONF_NAME) and key in existing:
+            continue
+        old_value, new_value = existing.get(key), submitted.get(key)
+        # Keep stored values the form displayed unchanged, including
+        # malformed legacy values shown as blank; preserve unknown fields.
+        if _displayed_device_value(key, old_value) == (new_value or ""):
+            continue
+        if new_value in (None, ""):
+            merged.pop(key, None)
+        else:
+            merged[key] = new_value
+    device_attributes[device_key] = merged
+
+
+_FORM_MANAGED_DEVICE_FIELDS = frozenset({
+    ATTR_DEVICE_ID, CONF_NAME, CONF_MANUFACTURER, CONF_MODEL, CONF_SW_VERSION,
+    CONF_HW_VERSION, CONF_SERIAL_NUMBER, CONF_CONFIGURATION_URL,
+    CONF_SUGGESTED_AREA, CONF_VIA_DEVICE_ID,
+})
+
+
+def _displayed_device_value(key: str, value: Any) -> str:
+    if key == CONF_CONFIGURATION_URL:
+        return configuration_url_or_none(value) or ""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _get_device_attributes(options: dict[str, Any], device_key: str) -> dict[str, Any]:
@@ -6364,7 +6451,6 @@ def _append_ui_entity(
         next_options,
         device_config,
     )
-    reusing_existing_device = existing_device_key is not None
     device_key = existing_device_key or _new_device_key(
         next_options, device_name, device_config
     )
@@ -6374,8 +6460,12 @@ def _append_ui_entity(
     if not isinstance(devices.get(device_key), list):
         devices[device_key] = []
     devices[device_key].append(_ensure_entity_key(entity))
-    if not reusing_existing_device:
-        _set_device_attributes(next_options, device_key, device_config)
+    # Adding to an existing Device keeps its identity and name; other shared
+    # metadata the user changed in the form is persisted.
+    _set_device_attributes(
+        next_options, device_key, device_config,
+        preserve_identity=existing_device_key is not None,
+    )
     return next_options
 
 
@@ -6421,8 +6511,7 @@ def _replace_ui_entity(
             return _replace_ui_device(
                 next_options, old_device_name, new_device_name, device_config
             )
-        if not reusing_existing_device:
-            _set_device_attributes(next_options, new_device_key, device_config)
+        _set_device_attributes(next_options, new_device_key, device_config)
         return next_options
 
     old_entity = old_entities.pop(old_index)
@@ -6603,19 +6692,23 @@ def _entity_choices(
                         and stable_key_counts.get(entity_key) == 1
                     ),
                 )
-            ] = f"{display_name} / {name} ({platform})"
+            ] = f"{name} ({_virtual_entity_id(entity) or platform}) · {display_name}"
+    # Stored order keeps the preselected entity stable; selectors sort the labels.
     return choices
 
 
-def _select_entity_schema(options: dict[str, Any]) -> vol.Schema:
-    choices = _entity_choices(options)
+def _select_entity_schema(options: dict[str, Any], choices=None) -> vol.Schema:
+    choices = _entity_choices(options) if choices is None else choices
     return _complete_form_schema(
         vol.Schema(
             {
                 vol.Required(
                     CONF_ENTITY_KEY,
                     default=next(iter(choices), ""),
-                ): vol.In(choices),
+                ): selector.SelectSelector(selector.SelectSelectorConfig(
+                    options=[{"value": key, "label": label} for key, label in choices.items()],
+                    mode=selector.SelectSelectorMode.DROPDOWN, sort=True,
+                )),
             }
         )
     )
@@ -6659,8 +6752,8 @@ def _copied_entity_id(hass, entity: Mapping, entity_name: str) -> str:
     return candidate
 
 
-def _delete_entities_schema(options: dict[str, Any]) -> vol.Schema:
-    choices = _entity_choices(options, include_invalid=True)
+def _delete_entities_schema(options: dict[str, Any], choices=None) -> vol.Schema:
+    choices = _entity_choices(options, include_invalid=True) if choices is None else choices
     return _complete_form_schema(
         vol.Schema(
             {
@@ -6671,6 +6764,7 @@ def _delete_entities_schema(options: dict[str, Any]) -> vol.Schema:
                             for value, label in choices.items()
                         ],
                         multiple=True,
+                        sort=True,
                         mode=selector.SelectSelectorMode.LIST,
                     ),
                 ),
@@ -6694,10 +6788,11 @@ def _get_ui_entity(
 def _delete_ui_entities(
     options: dict[str, Any], entity_keys: list[str]
 ) -> dict[str, Any]:
-    parsed_keys = [
-        _find_entity_by_selection_key(options, entity_key)
-        for entity_key in (entity_keys or [])
-    ]
+    lookup = _entity_selection_lookup(options)
+    try:
+        parsed_keys = [lookup[key] for key in (entity_keys or [])]
+    except KeyError as err:
+        raise InvalidEntitySelection from err
     if not parsed_keys:
         raise InvalidEntitySelection
 
@@ -6726,6 +6821,25 @@ def _delete_ui_entities(
             next_options[ATTR_DEVICE_ATTRIBUTES] = device_attributes
 
     return next_options
+
+
+def _entity_selection_lookup(options):
+    """Resolve a batch against one consistent options traversal."""
+    devices = _options_devices(options)
+    stable = {}
+    lookup = {}
+    for device, entities in devices.items():
+        for index, entity in enumerate(_entity_list_or_empty(entities)):
+            position = (device, index)
+            lookup[_entity_key(device, index)] = position
+            if isinstance(entity, Mapping):
+                key = entity.get(ATTR_ENTITY_KEY)
+                if isinstance(key, str) and key:
+                    stable.setdefault(key, []).append(position)
+    for key, positions in stable.items():
+        if len(positions) == 1:
+            lookup[_entity_key_from_stable_key(key)] = positions[0]
+    return lookup
 
 
 def _delete_ui_device(options: dict[str, Any], device_name: str) -> dict[str, Any]:
@@ -7109,18 +7223,15 @@ def _average_known_states(states: list) -> str:
 
 def _filtered_numeric_values(values: list[float]) -> list[float]:
     """Drop positive numeric spikes using a median-relative threshold."""
-    if len(values) < 2:
+    if len(values) < 3:
         return values
     ordered = sorted(values)
-    if len(ordered) == 2:
-        reference = ordered[0]
-    else:
-        middle = len(ordered) // 2
-        reference = (
-            ordered[middle]
-            if len(ordered) % 2
-            else (ordered[middle - 1] + ordered[middle]) / 2
-        )
+    middle = len(ordered) // 2
+    reference = (
+        ordered[middle]
+        if len(ordered) % 2
+        else (ordered[middle - 1] + ordered[middle]) / 2
+    )
     if reference <= 0:
         return values
     return [
@@ -7131,7 +7242,7 @@ def _filtered_numeric_values(values: list[float]) -> list[float]:
 
 
 def _robust_average_helper_template(
-    expressions: list[str], empty_value: str = "none"
+    expressions: list[str], empty_value: str = "none", *, _legacy_helpers: bool = False
 ) -> str:
     """Build a numeric average helper that ignores invalid values and spikes."""
     return (
@@ -7149,8 +7260,8 @@ def _robust_average_helper_template(
         "{% set middle = count // 2 %}"
         "{% set median = ordered[middle] if count % 2 else "
         "(ordered[middle - 1] + ordered[middle]) / 2 %}"
-        "{% elif count == 2 %}{% set median = ordered[0] %}"
-        "{% else %}{% set median = none %}{% endif %}"
+        + ("{% elif count == 2 %}{% set median = ordered[0] %}" if _legacy_helpers else "")
+        + "{% else %}{% set median = none %}{% endif %}"
         "{% set kept = namespace(values=[]) %}"
         "{% for value in ordered %}"
         "{% if median is none or median <= 0 or value <= 0 or "
@@ -7650,6 +7761,7 @@ def _native_reference_templates(
     platform: str,
     entity_ids: list[str],
     states: list,
+    *, _legacy_helpers: bool = False,
 ) -> dict[str, str]:
     """Generate editable native Jinja helpers for source entities."""
     if not entity_ids or len(entity_ids) != len(states):
@@ -7763,9 +7875,29 @@ def _native_reference_templates(
             property_name,
             source_templates,
             values,
+            entity_ids=None if _legacy_helpers else entity_ids,
+            empty_value=(
+                repr(_plain_options(_native_source_helper_default(platform, property_name)))
+                if not _legacy_helpers and not any(source_has_values)
+                else None
+            ),
         )
+        if platform == "climate" and property_name in {"min_temp", "max_temp", "target_temperature_step"}:
+            mins = [f"state_attr({s!r}, 'min_temp')" for s in entity_ids]
+            maxs = [f"state_attr({s!r}, 'max_temp')" for s in entity_ids]
+            aggregate = "max" if property_name != "max_temp" else "min"
+            expression_values = ", ".join(
+                t.removeprefix("{{").removesuffix("}}").strip() for t in source_templates)
+            if all("{%" not in t for t in source_templates):
+                merged_template = (
+                    "{% set lows = [" + ", ".join(mins) + "] | select('is_number') | list %}"
+                    "{% set highs = [" + ", ".join(maxs) + "] | select('is_number') | list %}"
+                    "{% if lows and highs and lows|max <= highs|min %}"
+                    "{{ [" + expression_values + "] | select('is_number') | " + aggregate + " }}"
+                    "{% else %}" + merged_template + "{% endif %}"
+                )
         fallback = _native_source_helper_default(platform, property_name)
-        if (
+        if not _legacy_helpers or (
             (platform, property_name) in NATIVE_TEMPLATE_MODE_PROPERTIES
             or property_name in NATIVE_TEMPLATE_MODE_LIST_PROPERTIES
             or any(source_has_values)
@@ -7785,8 +7917,43 @@ def _merged_native_template(
     property_name: str,
     source_templates: list[str],
     values: list[Any],
+    *, entity_ids: list[str] | None = None, empty_value: str | None = None,
 ) -> str:
     """Combine native source expressions according to their value shape."""
+    if platform == "climate" and property_name == "hvac_action":
+        return (
+            "{% set values = [" + ", ".join(
+                t.removeprefix("{{").removesuffix("}}").strip() for t in source_templates
+            ) + "] %}{% set ns = namespace(value='off', found=false) %}"
+            "{% for action in ['heating','cooling','drying','fan','preheating','defrosting','idle','off'] %}"
+            "{% if not ns.found and action in values %}{% set ns.value = action %}"
+            "{% set ns.found = true %}{% endif %}{% endfor %}{{ ns.value }}"
+        )
+    if entity_ids is not None:
+        prefix = ""
+        readers = []
+        for index, (entity_id, template) in enumerate(zip(entity_ids, source_templates, strict=True)):
+            if "{%" in template:
+                # Macro scope isolates statement helpers' local namespaces;
+                # as_function preserves native types instead of rendering text.
+                statements, _, result = template.rpartition("{{")
+                expression = result.removesuffix("}}").strip()
+                name = f"read_native_{index}"
+                prefix += (
+                    "{% macro " + name + "(returns) %}" + statements
+                    + "{% do returns(" + expression + ") %}{% endmacro %}"
+                    + "{% set " + name + " = " + name + " | as_function %}"
+                )
+                expression = name + "()"
+            else:
+                expression = template.removeprefix("{{").removesuffix("}}").strip()
+            readers.append(
+                "{{ ((" + expression + ") if states(" + repr(entity_id)
+                + ") not in ['unknown', 'unavailable'] else none) }}"
+            )
+        return prefix + _merged_native_template(
+            platform, property_name, readers, values, empty_value=empty_value,
+        )
     expressions = [
         template.removeprefix("{{").removesuffix("}}").strip()
         for template in source_templates
@@ -7807,11 +7974,14 @@ def _merged_native_template(
     if property_name in NATIVE_TEMPLATE_BOOLEAN_PROPERTIES or all(
         isinstance(value, bool) for value in values
     ):
+        result = "(values | count) > 0 and (values | reject | list | count) == 0"
+        if empty_value is not None:
+            result = "(" + result + ") if values else " + empty_value
         return (
             "{% set values = ["
             + ", ".join(expressions)
             + "] | select('boolean') | list %}"
-            "{{ (values | count) > 0 and (values | reject | list | count) == 0 }}"
+            "{{ " + result + " }}"
         )
     if property_name in NATIVE_TEMPLATE_BITMASK_PROPERTIES:
         bitmask = f"({expressions[0]} | int(0))"
@@ -7831,14 +8001,14 @@ def _merged_native_template(
             "{% set values = ["
             + ", ".join(expressions)
             + "] | select('is_number') | map('float') | list %}"
-            "{{ (values | min) if values else none }}"
+            "{{ (values | min) if values else " + (empty_value or "none") + " }}"
         )
     if property_name in NATIVE_TEMPLATE_MAXIMUM_PROPERTIES:
         return (
             "{% set values = ["
             + ", ".join(expressions)
             + "] | select('is_number') | map('float') | list %}"
-            "{{ (values | max) if values else none }}"
+            "{{ (values | max) if values else " + (empty_value or "none") + " }}"
         )
     if platform == "datetime" and property_name == "native_value":
         return _latest_datetime_helper_template(expressions, "none")
@@ -7870,14 +8040,14 @@ def _merged_native_template(
             "{% set values = ["
             + ", ".join(expressions)
             + "] | select('is_number') | map('float') | list %}"
-            "{{ (values | average) if values else none }}"
+            "{{ (values | average) if values else " + (empty_value or "none") + " }}"
         )
     if property_name in NATIVE_TEMPLATE_ATOMIC_LIST_PROPERTIES:
         return (
             "{% set values = ["
             + ", ".join(expressions)
             + "] | select('list') | list %}"
-            "{{ values[0] if values else none }}"
+            "{{ values[0] if values else " + (empty_value or "none") + " }}"
         )
     if property_name in NATIVE_TEMPLATE_LIST_PROPERTIES or all(
         isinstance(value, (list, tuple, set)) for value in values
@@ -7929,7 +8099,7 @@ def _merged_native_template(
         "{% set values = ["
         + ", ".join(expressions)
         + "] | reject('in', ['unknown', 'unavailable', 'none', '', none]) | list %}"
-        "{{ values[0] if values else none }}"
+        "{{ values[0] if values else " + (empty_value or "none") + " }}"
     )
 
 
@@ -7960,6 +8130,7 @@ def _merged_attribute_template(
     entity_ids: list[str],
     attribute_name: str,
     values: list[Any],
+    *, _legacy_helpers: bool = False,
 ) -> str:
     """Build a type-aware Jinja helper for one common source attribute."""
     expressions = [
@@ -7983,6 +8154,14 @@ def _merged_attribute_template(
             "{{ (values | average) if values else none }}"
         )
     if all(isinstance(value, Mapping) for value in values):
+        if not _legacy_helpers:
+            return (
+                "{% set ns = namespace(value={}) %}{% for item in ["
+                + ", ".join(expressions)
+                + "] %}{% if item is mapping %}"
+                "{% set ns.value = dict((ns.value.items() | list) + (item.items() | list)) %}"
+                "{% endif %}{% endfor %}{{ ns.value }}"
+            )
         merged = f"({expressions[0]} | default({{}}, true))"
         for expression in expressions[1:]:
             merged = (
@@ -8020,6 +8199,7 @@ def _attribute_reference_templates(
     platform: str,
     entity_ids: list[str],
     states: list,
+    *, _legacy_helpers: bool = False,
 ) -> dict[str, str]:
     """Generate dynamic helpers for source attributes not handled natively."""
     if not states:
@@ -8055,6 +8235,7 @@ def _attribute_reference_templates(
                 entity_ids,
                 attribute_name,
                 values,
+                _legacy_helpers=_legacy_helpers,
             )
     return templates
 
@@ -10183,6 +10364,7 @@ def _reference_entity_defaults(
     boiler_temperature_calibration_enabled: bool | None = None,
     *,
     mirror_source: bool = False,
+    _legacy_helpers: bool = False,
 ) -> dict[str, Any]:
     entity_ids = _normalize_reference_entity_ids(entity_ids)
     if not entity_ids:
@@ -10694,6 +10876,7 @@ def _reference_entity_defaults(
         defaults[CONF_VALUE_TEMPLATE] = _robust_average_helper_template(
             variable_names,
             "'unknown'",
+            _legacy_helpers=_legacy_helpers,
         )
         defaults[CONF_AVAILABILITY_TEMPLATE] = (
             "{{ (["
@@ -10745,6 +10928,7 @@ def _reference_entity_defaults(
         platform,
         attribute_source_ids,
         attribute_source_states,
+        _legacy_helpers=_legacy_helpers,
     )
     if platform == "humidifier" and humidifier_component_profile is not None:
         for attribute_name in {
@@ -10806,6 +10990,7 @@ def _reference_entity_defaults(
             platform,
             [entity_ids[climate_index]],
             [states[climate_index]],
+            _legacy_helpers=_legacy_helpers,
         )
         native_templates.update(
             {
@@ -10863,6 +11048,7 @@ def _reference_entity_defaults(
             platform,
             [entity_ids[fan_index]],
             [states[fan_index]],
+            _legacy_helpers=_legacy_helpers,
         )
         native_templates["percentage"] = _xiaomi_fan_percentage_template(
             entity_ids[fan_index],
@@ -10883,7 +11069,52 @@ def _reference_entity_defaults(
         native_templates = (
             {}
             if all_location and platform == "device_tracker"
-            else _native_reference_templates(platform, entity_ids, states)
+            else _native_reference_templates(
+                platform, entity_ids, states, _legacy_helpers=_legacy_helpers,
+            )
+        )
+    if (
+        platform == "climate" and not _legacy_helpers
+        and boiler_profile is None and boiler_air_conditioner_profile is None
+        and all(entity_id.startswith("climate.") for entity_id in entity_ids)
+    ):
+        # Climate state attributes are already converted by HA to its display
+        # unit, including limits and step sizes. Keep the entire helper profile
+        # in that unit instead of interpreting Fahrenheit readings as Celsius.
+        native_templates["temperature_unit"] = _literal_template(
+            hass.config.units.temperature_unit,
+        )
+    source_color_modes = (
+        states[0].attributes.get("supported_color_modes")
+        if platform == "light" and len(entity_ids) == 1 else None
+    )
+    if (
+        not _legacy_helpers
+        and isinstance(source_color_modes, (list, tuple, set, frozenset))
+        and any(mode in source_color_modes for mode in ("rgb", "rgbw", "rgbww"))
+    ):
+        # Matter extended colour uses HS/XY. The source may expose only RGB
+        # channels; the runtime translates its colour values into this profile.
+        source_modes = native_templates.get("supported_color_modes")
+        if source_modes:
+            native_templates["supported_color_modes"] = (
+                "{% set source_modes = " + source_modes[2:-2].strip() + " %}"
+                "{% set ns = namespace(modes=[]) %}"
+                "{% for mode in source_modes %}"
+                "{% set mapped = 'hs' if mode in ['rgb', 'rgbw', 'rgbww'] else mode %}"
+                "{% if mapped not in ns.modes %}"
+                "{% set ns.modes = ns.modes + [mapped] %}"
+                "{% endif %}{% endfor %}{{ ns.modes }}"
+            )
+        source = repr(entity_ids[0])
+        hs_fallback = native_templates["hs_color"][2:-2].strip()
+        # Carry the channel format to the native light boundary, where HA's
+        # colour utilities can convert RGBW/RGBWW without losing white light.
+        native_templates["hs_color"] = (
+            "{% set mode = state_attr(" + source + ", 'color_mode') %}"
+            "{% set channels = state_attr(" + source + ", (mode | string) ~ '_color') %}"
+            "{{ {'mode': mode, 'color': channels} if mode in ['rgb', 'rgbw', 'rgbww'] "
+            "and channels is not none else " + hs_fallback + " }}"
         )
     if platform == "camera" and len(entity_ids) == 1:
         if url := frigate_camera_stream_url(hass, entity_ids[0]):
@@ -11567,6 +11798,50 @@ def _existing_auto_helper_profile(
             _auto_helper_profile(reference_defaults),
             *_legacy_auto_helper_profiles(reference_defaults, source_entities),
         ]
+        # Recreate the previous generator exactly, including missing-property
+        # literals, so automatic edits upgrade untouched pre-fix helpers.
+        legacy_reference = _reference_entity_defaults(
+            hass, source_entities,
+            mirror_source=bool((primary_profile or {}).get(CONF_SOURCE_DEVICE_COPY)),
+            boiler_temperature_calibration_enabled=entity.get(bc.CALIBRATION_ENABLED, True),
+            boiler_temperature_calibration_template=entity.get(
+                CONF_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE
+            ),
+            _legacy_helpers=True,
+        )
+        if primary_profile is None and len(source_entities) > 1:
+            # Before profiles were saved, absent native telemetry produced
+            # literal defaults. It may have appeared since; recognize those
+            # exact old defaults even when today's snapshot has the property.
+            legacy_native = legacy_reference.get(CONF_NATIVE_VALUE_TEMPLATES, {})
+            current_native = _native_template_mapping(
+                defaults.get(CONF_NATIVE_VALUE_TEMPLATES),
+            )
+            platform = reference_defaults.get(CONF_PLATFORM)
+            for name in legacy_native:
+                literal = _literal_template(_native_source_helper_default(platform, name))
+                if current_native.get(name) == literal:
+                    legacy_native[name] = literal
+        candidates.append(_auto_helper_profile(legacy_reference))
+        if primary_profile is not None:
+            candidates.insert(0, primary_profile)
+        # Source/value signatures can stay identical across generator versions.
+        # Prefer the baseline matching the most native/attribute fields, so an
+        # old helper is refreshed per field instead of marked as customized.
+        native = _native_template_mapping(defaults.get(CONF_NATIVE_VALUE_TEMPLATES))
+        attributes = _canonical_auto_helper_value(
+            CONF_ATTRIBUTE_TEMPLATES_JSON,
+            defaults.get(CONF_ATTRIBUTE_TEMPLATES_JSON, ""),
+        )
+        candidates.sort(
+            key=lambda candidate: sum(
+                candidate.get(CONF_NATIVE_VALUE_TEMPLATES, {}).get(name) == template
+                for name, template in native.items()
+            ) + (
+                candidate.get(CONF_ATTRIBUTE_TEMPLATES_JSON, "") == attributes
+            ),
+            reverse=True,
+        )
         for candidate in candidates:
             if _auto_helper_templates_match(defaults, candidate):
                 return candidate
@@ -11711,6 +11986,7 @@ def _entity_form_defaults(
     if platform == "climate":
         defaults[bc.CALIBRATION_ENABLED] = entity.get(bc.CALIBRATION_ENABLED, True)
         defaults[bc.ENABLED] = entity.get(bc.ENABLED, False)
+        defaults.update({key: entity.get(key, value) for key, value in bc.FLOOR_DEFAULTS.items()})
         defaults[bc.FORMULA] = entity.get(bc.FORMULA, bc.DEFAULT_FORMULA)
         if CONF_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE in entity:
             defaults[CONF_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE] = (
@@ -13497,6 +13773,8 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
                 )
             if user_input[CONF_ACTION] == ACTION_EDIT_ENTITY:
                 return await self.async_step_select_entity()
+            if user_input[CONF_ACTION] == "move_entities":
+                return await self.async_step_move_entities()
             if user_input[CONF_ACTION] == ACTION_COPY_ENTITY:
                 return await self.async_step_copy_entity()
             if user_input[CONF_ACTION] == ACTION_DELETE_ENTITY:
@@ -13565,6 +13843,11 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
             return await self.async_step_select_device()
 
         errors = _flow_errors(self, "edit_device")
+        snapshot = _get_device_attributes(self.config_entry.options, self._managed_device_name)
+        if user_input is not None and snapshot != getattr(self, "_device_metadata_snapshot", snapshot):
+            errors["base"] = "device_changed"
+            user_input = None
+        self._device_metadata_snapshot = _plain_options(snapshot)
         if user_input is not None:
             try:
                 new_device_name = _make_device_name(
@@ -14154,10 +14437,82 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
             errors=errors,
         )
 
+    def _selection_changed(self, step, user_input, choices):
+        """Bind positional choices to the records actually displayed."""
+        devices = _options_devices(self.config_entry.options)
+        # Stable-key choices ("key", ...) must be snapshotted too; index them
+        # once instead of scanning every Device per choice.
+        stable = {}
+        for device_name, entities in devices.items():
+            for index, entity in enumerate(_entity_list_or_empty(entities)):
+                if isinstance(entity, Mapping) and isinstance(entity.get(ATTR_ENTITY_KEY), str):
+                    stable.setdefault(entity[ATTR_ENTITY_KEY], []).append((device_name, index))
+        current = {}
+        for key in choices:
+            try:
+                parsed = json.loads(key)
+                if (isinstance(parsed, list) and len(parsed) == 2 and parsed[0] == "key"
+                        and isinstance(parsed[1], str)):
+                    locations = stable.get(parsed[1], [])
+                    if len(locations) != 1:
+                        continue
+                    device, index = locations[0]
+                else:
+                    device, index = _parse_entity_key(key)
+                current[key] = _plain_options(devices[device][index])
+            except (InvalidEntitySelection, KeyError, IndexError, TypeError, ValueError):
+                continue
+        snapshots = getattr(self, "_selection_snapshots", {})
+        previous = snapshots.get(step, current)
+        selected = (user_input or {}).get(CONF_ENTITY_KEYS, [])
+        if user_input and CONF_ENTITY_KEY in user_input:
+            selected = [user_input[CONF_ENTITY_KEY]]
+        changed = any(key in previous and (key not in current or previous[key] != current[key]) for key in selected)
+        snapshots[step] = current
+        self._selection_snapshots = snapshots
+        return changed
+
+    async def async_step_move_entities(self, user_input=None):
+        """Move stored records without changing their identities."""
+        choices = _entity_choices(self.config_entry.options)
+        errors = {}
+        if self._selection_changed("move_entities", user_input, choices):
+            errors["base"] = "entity_changed"
+        elif user_input is not None:
+            try:
+                target = _make_device_name(user_input.get(CONF_DEVICE_NAME, "")).strip()
+                if not target:
+                    raise MissingDeviceName
+                options = _plain_options(self.config_entry.options)
+                devices = options[ATTR_DEVICES]
+                lookup = _entity_selection_lookup(options)
+                positions = {lookup[key] for key in user_input.get(CONF_ENTITY_KEYS, [])}
+                if not positions:
+                    raise InvalidEntitySelection
+                moved = []
+                for device, index in sorted(positions, reverse=True):
+                    moved.append(devices[device].pop(index))
+                devices.setdefault(target, []).extend(reversed(moved))
+                return self.async_create_entry(data=options)
+            except MissingDeviceName:
+                errors[CONF_DEVICE_NAME] = "required"
+            except (InvalidEntitySelection, KeyError, IndexError):
+                errors["base"] = "entity_not_found"
+        schema = dict(_delete_entities_schema(self.config_entry.options, choices).schema)
+        schema[vol.Required(CONF_DEVICE_NAME)] = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=list(_options_devices(self.config_entry.options)), custom_value=True,
+            mode=selector.SelectSelectorMode.DROPDOWN, sort=True,
+        ))
+        return self.async_show_form(step_id="move_entities", data_schema=vol.Schema(schema), errors=errors)
+
     async def async_step_select_entity(self, user_input=None):
         """Select a UI-managed virtual entity to edit."""
         errors = _flow_errors(self, "select_entity")
-        if not _entity_choices(self.config_entry.options):
+        choices = _entity_choices(self.config_entry.options)
+        if self._selection_changed("select_entity", user_input, choices):
+            errors["base"] = "entity_changed"
+            user_input = None
+        if not choices and not errors:
             return self.async_show_form(
                 step_id="init",
                 data_schema=_options_schema(self.config_entry.options),
@@ -14182,14 +14537,18 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
 
         return self.async_show_form(
             step_id="select_entity",
-            data_schema=_select_entity_schema(self.config_entry.options),
+            data_schema=_select_entity_schema(self.config_entry.options, choices),
             errors=errors,
         )
 
     async def async_step_copy_entity(self, user_input=None):
         """Copy a virtual entity into a new editable entity on the same Device."""
         errors = _flow_errors(self, "copy_entity")
-        if not _entity_choices(self.config_entry.options):
+        choices = _entity_choices(self.config_entry.options)
+        if self._selection_changed("copy_entity", user_input, choices):
+            errors["base"] = "entity_changed"
+            user_input = None
+        if not choices and not errors:
             return await self.async_step_init()
 
         if user_input is not None:
@@ -14227,14 +14586,18 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
 
         return self.async_show_form(
             step_id="copy_entity",
-            data_schema=_select_entity_schema(self.config_entry.options),
+            data_schema=_select_entity_schema(self.config_entry.options, choices),
             errors=errors,
         )
 
     async def async_step_delete_entities(self, user_input=None):
         """Delete one or more UI-managed virtual entities."""
         errors = _flow_errors(self, "delete_entities")
-        if not _entity_choices(self.config_entry.options, include_invalid=True):
+        choices = _entity_choices(self.config_entry.options, include_invalid=True)
+        if self._selection_changed("delete_entities", user_input, choices):
+            errors["base"] = "entity_changed"
+            user_input = None
+        if not choices and not errors:
             return self.async_show_form(
                 step_id="init",
                 data_schema=_options_schema(self.config_entry.options),
@@ -14253,7 +14616,7 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
 
         return self.async_show_form(
             step_id="delete_entities",
-            data_schema=_delete_entities_schema(self.config_entry.options),
+            data_schema=_delete_entities_schema(self.config_entry.options, choices),
             errors=errors,
         )
 
@@ -14372,11 +14735,11 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
                     return self.async_show_form(
                         step_id="edit_entity_source",
                         data_schema=_reference_entity_schema(
-                            _stored_entity_ids(entity.get(CONF_SOURCE_ENTITIES)),
+                            selected_sources,
                             _existing_device_options(
                                 self.hass, self.config_entry.options
                             ),
-                            self._edit_device_name,
+                            user_input.get(CONF_TARGET_DEVICE_NAME, self._edit_device_name),
                         ),
                         errors=errors,
                     )
@@ -14402,9 +14765,9 @@ class VirtualOptionsFlowHandler(MeterFlow, FusionFlow, PatrolFlow, _CopyDeviceFl
         return self.async_show_form(
             step_id="edit_entity_source",
             data_schema=_reference_entity_schema(
-                _stored_entity_ids(entity.get(CONF_SOURCE_ENTITIES)),
+                (user_input or {}).get(CONF_REFERENCE_ENTITY_ID, _stored_entity_ids(entity.get(CONF_SOURCE_ENTITIES))),
                 _existing_device_options(self.hass, self.config_entry.options),
-                self._edit_device_name,
+                (user_input or {}).get(CONF_TARGET_DEVICE_NAME, self._edit_device_name),
             ),
             errors=errors,
         )

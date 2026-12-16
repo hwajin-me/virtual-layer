@@ -448,7 +448,20 @@
               "configure_air_quality_rules": "Customize air-quality rules",
               "air_quality_per_source": "Create one air-quality sensor per source",
               "configure_air_quality_sources": "Configure air quality per source",
-              "polygon_catalog_ids": "Shared area sets"
+              "polygon_catalog_ids": "Shared area sets",
+              "floor_compensation_enabled": "Floor heating compensation",
+              "slab_lag_minutes": "Slab lag (minutes)",
+              "stop_margin": "Stop margin (°C)",
+              "min_on_minutes": "Minimum heating time",
+              "min_off_minutes": "Minimum rest time",
+              "restart_band": "Restart band (°C)",
+              "cycle_mode_writes": "Allow cycle mode writes",
+              "outdoor_temperature_entity_id": "Outdoor temperature sensor",
+              "water_at_0c": "Water temperature at 0°C",
+              "weather_slope": "Weather curve slope",
+              "water_ramp_c_per_min": "Water rise limit (°C/min)",
+              "room_aggregation": "Room aggregation",
+              "room_weights": "Room sensor weights"
             },
             "data_description": {
               "polygon_geojson_json": "Optional GeoJSON FeatureCollection containing named Polygon or MultiPolygon features. Used only by device_tracker entities.",
@@ -499,7 +512,20 @@
               "configure_air_quality_rules": "Automatically classify recognized PM1.0, PM2.5, PM4, PM10, radon, formaldehyde, CO2, CO, NO2, ozone, SO2, NO, N2O, benzene, ammonia, hydrogen sulfide and TVOC/eTVOC (mass or parts) measurements with separate starter profiles, then use the worst available grade. Source categories and AQI are also supported. Unsupported quantities or units remain unknown. Display bands are instantaneous, not official health standards or exposure-time assessments; good does not certify safe air. PM4 uses a labelled PM2.5-shaped display proxy; N2O uses local display bands, not occupational limits. Review/edit thresholds in the generated template or check for manual rules. Original sensors are unchanged.",
               "air_quality_per_source": "Keep the aggregate and original sensors; also create a categorical sensor for each source on this Device. Each uses its own automatic profile. Unsupported measurements remain unknown. Matterbridge Air Quality Regex and endpoint grouping must be configured separately.",
               "configure_air_quality_sources": "Keep the original sensor. Configure units, attributes, five boundaries, six grades and formulas for the combined measurement or each source. Unlike pollutants use the worst grade, never an average concentration.",
-              "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu."
+              "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu.",
+              "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
+              "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+              "stop_margin": "Reduce water target this far below the room target (0–1°C).",
+              "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
+              "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
+              "restart_band": "Restart below the effective target by 0.1–2°C.",
+              "cycle_mode_writes": "Allow explicit mode changes during floor cycles.",
+              "outdoor_temperature_entity_id": "Optional temperature sensor entity ID; leave blank to disable weather input.",
+              "water_at_0c": "Weather curve reference water temperature, 20–70°C.",
+              "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
+              "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
+              "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
+              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
             }
           },
           "native_value_templates": {
@@ -1014,14 +1040,40 @@
           "boiler_temperature_calibration_template": "Base room-to-water formula",
           "boiler_temperature_calibration_enabled": "Apply room-to-water formula",
           "boiler_dynamic_control": "Enable dynamic boiler feedback",
-          "boiler_dynamic_template": "Dynamic water-target formula"
+          "boiler_dynamic_template": "Dynamic water-target formula",
+          "floor_compensation_enabled": "Floor heating compensation",
+          "slab_lag_minutes": "Slab lag (minutes)",
+          "stop_margin": "Stop margin (°C)",
+          "min_on_minutes": "Minimum heating time",
+          "min_off_minutes": "Minimum rest time",
+          "restart_band": "Restart band (°C)",
+          "cycle_mode_writes": "Allow cycle mode writes",
+          "outdoor_temperature_entity_id": "Outdoor temperature sensor",
+          "water_at_0c": "Water temperature at 0°C",
+          "weather_slope": "Weather curve slope",
+          "water_ramp_c_per_min": "Water rise limit (°C/min)",
+          "room_aggregation": "Room aggregation",
+          "room_weights": "Room sensor weights"
         },
         "data_description": {
           "use_template_helper": "Turn this on to generate value, availability, icon, attribute, and domain-specific property templates. Turn it off to copy the source selection, current state, and metadata without generated templates.",
           "boiler_temperature_calibration_template": "Base conversion only: temperature * 1.5 + 2.5 (25°C room → 40°C water, 27°C → 43°C). This is not the dynamic formula. Its result is base_water_temperature in the feedback formula below. With feedback disabled it runs on temperature commands. Saved custom formulas are preserved.",
           "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature.",
           "boiler_dynamic_control": "Opt-in periodic feedback for one boiler climate source only; boiler + air-conditioner composite sources are not supported. Select room sensors on the next screen and use Celsius virtual units. Boiler current_temperature must measure water. This mode owns temperature writes; power/mode actions remain unchanged.",
-          "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system."
+          "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system.",
+          "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
+          "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+          "stop_margin": "Reduce water target this far below the room target (0–1°C).",
+          "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
+          "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
+          "restart_band": "Restart below the effective target by 0.1–2°C.",
+          "cycle_mode_writes": "Allow explicit mode changes during floor cycles.",
+          "outdoor_temperature_entity_id": "Optional temperature sensor entity ID; leave blank to disable weather input.",
+          "water_at_0c": "Weather curve reference water temperature, 20–70°C.",
+          "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
+          "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
+          "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
+          "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
         }
       },
       "matter_fan_levels": {
@@ -1547,6 +1599,8 @@
       "invalid_domain_options": "Enter valid options for the selected entity domain.",
       "device_not_found": "The selected virtual device was not found.",
       "entity_not_found": "The selected virtual entity was not found.",
+      "entity_changed": "The selected entity changed. Review and select it again.",
+      "device_changed": "Device metadata changed. Review the current values before saving.",
       "no_devices": "There are no virtual devices to manage.",
       "no_entities": "This device does not have any virtual entities to edit.",
       "required": "This field is required.",
@@ -1892,6 +1946,18 @@
           "device_via_device_id": "Optional parent device this virtual device is connected through."
         }
       },
+      "move_entities": {
+        "title": "Move entities",
+        "description": "Select entities and their target Device.",
+        "data": {
+          "entity_keys": "Entities",
+          "device_name": "Target Device"
+        },
+        "data_description": {
+          "entity_keys": "Entities to move while keeping their identities.",
+          "device_name": "Select an existing Device or enter a new name."
+        }
+      },
       "delete_entities": {
         "title": "Delete Virtual Entities",
         "description": "Choose one or more virtual entities to delete.",
@@ -2088,7 +2154,20 @@
               "configure_air_quality_rules": "Customize air-quality rules",
               "air_quality_per_source": "Create one air-quality sensor per source",
               "configure_air_quality_sources": "Configure air quality per source",
-              "polygon_catalog_ids": "Shared area sets"
+              "polygon_catalog_ids": "Shared area sets",
+              "floor_compensation_enabled": "Floor heating compensation",
+              "slab_lag_minutes": "Slab lag (minutes)",
+              "stop_margin": "Stop margin (°C)",
+              "min_on_minutes": "Minimum heating time",
+              "min_off_minutes": "Minimum rest time",
+              "restart_band": "Restart band (°C)",
+              "cycle_mode_writes": "Allow cycle mode writes",
+              "outdoor_temperature_entity_id": "Outdoor temperature sensor",
+              "water_at_0c": "Water temperature at 0°C",
+              "weather_slope": "Weather curve slope",
+              "water_ramp_c_per_min": "Water rise limit (°C/min)",
+              "room_aggregation": "Room aggregation",
+              "room_weights": "Room sensor weights"
             },
             "data_description": {
               "polygon_geojson_json": "Optional GeoJSON FeatureCollection containing named Polygon or MultiPolygon features. Used only by device_tracker entities.",
@@ -2139,7 +2218,20 @@
               "configure_air_quality_rules": "Automatically classify recognized PM1.0, PM2.5, PM4, PM10, radon, formaldehyde, CO2, CO, NO2, ozone, SO2, NO, N2O, benzene, ammonia, hydrogen sulfide and TVOC/eTVOC (mass or parts) measurements with separate starter profiles, then use the worst available grade. Source categories and AQI are also supported. Unsupported quantities or units remain unknown. Display bands are instantaneous, not official health standards or exposure-time assessments; good does not certify safe air. PM4 uses a labelled PM2.5-shaped display proxy; N2O uses local display bands, not occupational limits. Review/edit thresholds in the generated template or check for manual rules. Original sensors are unchanged.",
               "air_quality_per_source": "Keep the aggregate and original sensors; also create a categorical sensor for each source on this Device. Each uses its own automatic profile. Unsupported measurements remain unknown. Matterbridge Air Quality Regex and endpoint grouping must be configured separately.",
               "configure_air_quality_sources": "Keep the original sensor. Configure units, attributes, five boundaries, six grades and formulas for the combined measurement or each source. Unlike pollutants use the worst grade, never an average concentration.",
-              "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu."
+              "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu.",
+              "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
+              "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+              "stop_margin": "Reduce water target this far below the room target (0–1°C).",
+              "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
+              "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
+              "restart_band": "Restart below the effective target by 0.1–2°C.",
+              "cycle_mode_writes": "Allow explicit mode changes during floor cycles.",
+              "outdoor_temperature_entity_id": "Optional temperature sensor entity ID; leave blank to disable weather input.",
+              "water_at_0c": "Weather curve reference water temperature, 20–70°C.",
+              "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
+              "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
+              "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
+              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
             }
           },
           "native_value_templates": {
@@ -2664,14 +2756,40 @@
           "boiler_temperature_calibration_template": "Base room-to-water formula",
           "boiler_dynamic_control": "Enable dynamic boiler feedback",
           "boiler_dynamic_template": "Dynamic water-target formula",
-          "boiler_temperature_calibration_enabled": "Apply room-to-water formula"
+          "boiler_temperature_calibration_enabled": "Apply room-to-water formula",
+          "floor_compensation_enabled": "Floor heating compensation",
+          "slab_lag_minutes": "Slab lag (minutes)",
+          "stop_margin": "Stop margin (°C)",
+          "min_on_minutes": "Minimum heating time",
+          "min_off_minutes": "Minimum rest time",
+          "restart_band": "Restart band (°C)",
+          "cycle_mode_writes": "Allow cycle mode writes",
+          "outdoor_temperature_entity_id": "Outdoor temperature sensor",
+          "water_at_0c": "Water temperature at 0°C",
+          "weather_slope": "Weather curve slope",
+          "water_ramp_c_per_min": "Water rise limit (°C/min)",
+          "room_aggregation": "Room aggregation",
+          "room_weights": "Room sensor weights"
         },
         "data_description": {
           "helper_update_mode": "Automatic preserves each template you edited and regenerates untouched helpers. Keep current means the helper is not used and every template stays unchanged. Force helper replaces generated and custom templates using the selected source entities.",
           "boiler_temperature_calibration_template": "Base conversion only: temperature * 1.5 + 2.5 (25°C room → 40°C water, 27°C → 43°C). This is not the dynamic formula. Its result is base_water_temperature in the feedback formula below. With feedback disabled it runs on temperature commands. Saved custom formulas are preserved.",
           "boiler_dynamic_control": "Opt-in periodic feedback for one boiler climate source only; boiler + air-conditioner composite sources are not supported. Select room sensors on the next screen and use Celsius virtual units. Boiler current_temperature must measure water. This mode owns temperature writes; power/mode actions remain unchanged.",
           "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system.",
-          "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature."
+          "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature.",
+          "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
+          "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+          "stop_margin": "Reduce water target this far below the room target (0–1°C).",
+          "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
+          "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
+          "restart_band": "Restart below the effective target by 0.1–2°C.",
+          "cycle_mode_writes": "Allow explicit mode changes during floor cycles.",
+          "outdoor_temperature_entity_id": "Optional temperature sensor entity ID; leave blank to disable weather input.",
+          "water_at_0c": "Weather curve reference water temperature, 20–70°C.",
+          "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
+          "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
+          "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
+          "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
         }
       },
       "entity_helper": {
@@ -2682,14 +2800,40 @@
           "boiler_temperature_calibration_template": "Base room-to-water formula",
           "boiler_dynamic_control": "Enable dynamic boiler feedback",
           "boiler_dynamic_template": "Dynamic water-target formula",
-          "boiler_temperature_calibration_enabled": "Apply room-to-water formula"
+          "boiler_temperature_calibration_enabled": "Apply room-to-water formula",
+          "floor_compensation_enabled": "Floor heating compensation",
+          "slab_lag_minutes": "Slab lag (minutes)",
+          "stop_margin": "Stop margin (°C)",
+          "min_on_minutes": "Minimum heating time",
+          "min_off_minutes": "Minimum rest time",
+          "restart_band": "Restart band (°C)",
+          "cycle_mode_writes": "Allow cycle mode writes",
+          "outdoor_temperature_entity_id": "Outdoor temperature sensor",
+          "water_at_0c": "Water temperature at 0°C",
+          "weather_slope": "Weather curve slope",
+          "water_ramp_c_per_min": "Water rise limit (°C/min)",
+          "room_aggregation": "Room aggregation",
+          "room_weights": "Room sensor weights"
         },
         "data_description": {
           "use_template_helper": "Turn this on to generate value, availability, icon, attribute, and domain-specific property templates. Turn it off to copy the source selection, current state, and metadata without generated templates.",
           "boiler_temperature_calibration_template": "Base conversion only: temperature * 1.5 + 2.5 (25°C room → 40°C water, 27°C → 43°C). This is not the dynamic formula. Its result is base_water_temperature in the feedback formula below. With feedback disabled it runs on temperature commands. Saved custom formulas are preserved.",
           "boiler_dynamic_control": "Opt-in periodic feedback for one boiler climate source only; boiler + air-conditioner composite sources are not supported. Select room sensors on the next screen and use Celsius virtual units. Boiler current_temperature must measure water. This mode owns temperature writes; power/mode actions remain unchanged.",
           "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system.",
-          "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature."
+          "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature.",
+          "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
+          "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+          "stop_margin": "Reduce water target this far below the room target (0–1°C).",
+          "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
+          "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
+          "restart_band": "Restart below the effective target by 0.1–2°C.",
+          "cycle_mode_writes": "Allow explicit mode changes during floor cycles.",
+          "outdoor_temperature_entity_id": "Optional temperature sensor entity ID; leave blank to disable weather input.",
+          "water_at_0c": "Weather curve reference water temperature, 20–70°C.",
+          "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
+          "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
+          "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
+          "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
         }
       },
       "matter_fan_levels": {
@@ -2900,7 +3044,20 @@
               "configure_air_quality_rules": "Customize air-quality rules",
               "air_quality_per_source": "Create one air-quality sensor per source",
               "configure_air_quality_sources": "Configure air quality per source",
-              "polygon_catalog_ids": "Shared area sets"
+              "polygon_catalog_ids": "Shared area sets",
+              "floor_compensation_enabled": "Floor heating compensation",
+              "slab_lag_minutes": "Slab lag (minutes)",
+              "stop_margin": "Stop margin (°C)",
+              "min_on_minutes": "Minimum heating time",
+              "min_off_minutes": "Minimum rest time",
+              "restart_band": "Restart band (°C)",
+              "cycle_mode_writes": "Allow cycle mode writes",
+              "outdoor_temperature_entity_id": "Outdoor temperature sensor",
+              "water_at_0c": "Water temperature at 0°C",
+              "weather_slope": "Weather curve slope",
+              "water_ramp_c_per_min": "Water rise limit (°C/min)",
+              "room_aggregation": "Room aggregation",
+              "room_weights": "Room sensor weights"
             },
             "data_description": {
               "polygon_geojson_json": "Optional GeoJSON FeatureCollection containing named Polygon or MultiPolygon features. Used only by device_tracker entities.",
@@ -2951,7 +3108,20 @@
               "configure_air_quality_rules": "Automatically classify recognized PM1.0, PM2.5, PM4, PM10, radon, formaldehyde, CO2, CO, NO2, ozone, SO2, NO, N2O, benzene, ammonia, hydrogen sulfide and TVOC/eTVOC (mass or parts) measurements with separate starter profiles, then use the worst available grade. Source categories and AQI are also supported. Unsupported quantities or units remain unknown. Display bands are instantaneous, not official health standards or exposure-time assessments; good does not certify safe air. PM4 uses a labelled PM2.5-shaped display proxy; N2O uses local display bands, not occupational limits. Review/edit thresholds in the generated template or check for manual rules. Original sensors are unchanged.",
               "air_quality_per_source": "Keep the aggregate and original sensors; also create a categorical sensor for each source on this Device. Each uses its own automatic profile. Unsupported measurements remain unknown. Matterbridge Air Quality Regex and endpoint grouping must be configured separately.",
               "configure_air_quality_sources": "Keep the original sensor. Configure units, attributes, five boundaries, six grades and formulas for the combined measurement or each source. Unlike pollutants use the worst grade, never an average concentration.",
-              "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu."
+              "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu.",
+              "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
+              "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+              "stop_margin": "Reduce water target this far below the room target (0–1°C).",
+              "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
+              "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
+              "restart_band": "Restart below the effective target by 0.1–2°C.",
+              "cycle_mode_writes": "Allow explicit mode changes during floor cycles.",
+              "outdoor_temperature_entity_id": "Optional temperature sensor entity ID; leave blank to disable weather input.",
+              "water_at_0c": "Weather curve reference water temperature, 20–70°C.",
+              "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
+              "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
+              "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
+              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
             }
           },
           "native_value_templates": {
@@ -4232,6 +4402,7 @@
     },
     "options_action": {
       "options": {
+        "move_entities": "Move virtual entities",
         "camera_patrol": "Configure camera patrol positions",
         "add_entity": "Add a virtual entity",
         "copy_entity": "Copy a virtual entity",
@@ -4531,9 +4702,108 @@
         "presence_fusion": "Presence Fusion — track a person",
         "geojson_group": "GeoJson Device Group"
       }
+    },
+    "boiler_room_aggregation": {
+      "options": {
+        "average": "Average of room sensors",
+        "coldest": "Coldest room",
+        "weighted": "Weighted average"
+      }
     }
   },
   "services": {
+    "create_entity": {
+      "name": "Create entity",
+      "description": "Create an entity through the UI validation pipeline. Requires administrator access.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional Virtual Layer config entry ID."
+        },
+        "device_name": {
+          "name": "Device name",
+          "description": "Select or create a Device by name."
+        },
+        "platform": {
+          "name": "Platform",
+          "description": "Entity domain from list_entities supported_platforms."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Entity display name."
+        },
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "Explicit entity ID to create or manage."
+        },
+        "source_entities": {
+          "name": "Sources",
+          "description": "Source entities used to generate UI-equivalent helpers."
+        },
+        "options": {
+          "name": "Options",
+          "description": "Mapping of entity form fields: icon, value_template, native_value_templates and other controls. Omitted update fields are preserved."
+        }
+      }
+    },
+    "update_entity": {
+      "name": "Update entity",
+      "description": "Update an entity by ID or stable key. Requires administrator access.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional Virtual Layer config entry ID."
+        },
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "Explicit entity ID to create or manage."
+        },
+        "entity_key": {
+          "name": "Entity key",
+          "description": "Stable key returned by create_entity or list_entities."
+        },
+        "source_entities": {
+          "name": "Sources",
+          "description": "Source entities used to generate UI-equivalent helpers."
+        },
+        "options": {
+          "name": "Options",
+          "description": "Mapping of entity form fields: icon, value_template, native_value_templates and other controls. Omitted update fields are preserved."
+        },
+        "helper_policy": {
+          "name": "Helper policy",
+          "description": "automatic preserves customized fields; keep_current preserves templates; force_helper regenerates helper fields."
+        }
+      }
+    },
+    "delete_entity": {
+      "name": "Delete entity",
+      "description": "Delete an entity, including damaged records. Requires administrator access.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional Virtual Layer config entry ID."
+        },
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "Explicit entity ID to create or manage."
+        },
+        "entity_key": {
+          "name": "Entity key",
+          "description": "Stable key returned by create_entity or list_entities."
+        }
+      }
+    },
+    "list_entities": {
+      "name": "List entities",
+      "description": "Return Devices, entities, supported platforms and native template property names. Requires administrator access.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional Virtual Layer config entry ID."
+        }
+      }
+    },
     "refresh_source_networkmap": {
       "name": "Refresh source Zigbee network map",
       "description": "Refresh parent Router and neighbor link quality for the selected virtual entities' Zigbee2MQTT sources. A scan can slow Zigbee traffic for up to two minutes. Runs only when requested, at most once per bridge every two minutes."
@@ -4718,6 +4988,30 @@
     }
   },
   "exceptions": {
+    "config_entry_not_found": {
+      "message": "No editable Virtual Layer config entry was found."
+    },
+    "entity_not_found": {
+      "message": "Identify exactly one entity by entity ID or stable key."
+    },
+    "invalid_json": {
+      "message": "An entity option contains invalid JSON."
+    },
+    "invalid_template": {
+      "message": "An entity template is invalid."
+    },
+    "entity_id_used": {
+      "message": "The entity ID is already in use."
+    },
+    "invalid_entity_id": {
+      "message": "An entity ID or source reference is invalid."
+    },
+    "invalid_domain_options": {
+      "message": "Options do not match the entity platform."
+    },
+    "invalid_field_value": {
+      "message": "An entity field is invalid or missing."
+    },
     "frigate_mode_timeout": {
       "message": "Frigate did not confirm the switch state within 10 seconds. The mode change was stopped. Check the Frigate switches and try again."
     }
@@ -4727,9 +5021,15 @@
       "debug": {
         "name": "Debug - {entity_name}",
         "state_attributes": {
-          "debug_result": {"name": "Latest debug result"},
-          "debug_expires_at": {"name": "Debug result expiry"},
-          "virtual_entity_id": {"name": "Virtual entity"}
+          "debug_result": {
+            "name": "Latest debug result"
+          },
+          "debug_expires_at": {
+            "name": "Debug result expiry"
+          },
+          "virtual_entity_id": {
+            "name": "Virtual entity"
+          }
         }
       }
     },

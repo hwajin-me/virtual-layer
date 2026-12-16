@@ -4,6 +4,7 @@ This component provides support for a virtual sensor.
 This class adds persistence to an entity.
 """
 
+import asyncio
 import copy
 import inspect
 import logging
@@ -54,10 +55,12 @@ from .restore_state_compat import get_stored_state
 from .recorder_policy import RECORDER_EXCLUDED_ATTRIBUTES, diagnostic_refresh_needed
 from .mode_commands import (
     SOURCE_MODE_COMMANDS, MODE_VALUE_PROPERTIES, upgrade_mode_helpers, source_mode_data,
+    parallel_source_sequence, unedited_helper_commands,
     wrap_mode_template,
 )
 
 _LOGGER = logging.getLogger(__name__)
+AQ_FRESHNESS_PUBLISH_INTERVAL = timedelta(minutes=15)
 _VIRTUAL_ENTITY_COMMAND_NAMES = frozenset().union(
     *VIRTUAL_ENTITY_COMMANDS.values(),
 )
@@ -324,16 +327,43 @@ class VirtualEntity(RestoreEntity):
             ):
                 if self._virtual_removing:
                     return None
+                self._observe_user_command(__command, args, kwargs)
                 source_states = {
                     source: self.hass.states.get(source)
                     for source in self._source_entities
                 }
-                action_result = await self._async_run_command_action(
-                    __command,
-                    __method,
-                    args,
-                    kwargs,
+                spec = self._command_action_spec(__command)
+                early = (
+                    self._platform_domain in {"switch", "fan"}
+                    and __command in {"turn_on", "turn_off"}
+                    and bool(self._source_entities)
+                    and not args and not kwargs
+                    and spec is not None and spec[1]
+                    and (id(self), __command) not in _COMMAND_ACTION_CHAIN.get()
                 )
+                if early:
+                    self._validate_command_action(__command, args, kwargs)
+                    await __method(self, *args, **kwargs)
+                    self._command_hold_target = self.state
+                    self._command_hold_until = self.hass.loop.time() + 5
+                    self.async_write_ha_state()
+                    self._refresh_remove_listeners.append(
+                        async_call_later(self.hass, 5, lambda _now: self._apply_templates())
+                    )
+                try:
+                    action_result = await self._async_run_command_action(
+                        __command, __method, args, kwargs,
+                    )
+                except BaseException:
+                    if early:
+                        self._command_hold_until = 0
+                        self._apply_templates()
+                    raise
+                if early:
+                    if self._virtual_removing:
+                        self._command_hold_until = 0
+                    self._apply_templates()
+                    return None
                 # Stopping a Script completes its waiting caller normally. Do
                 # not publish an optimistic state after unload has begun.
                 if self._virtual_removing:
@@ -432,6 +462,11 @@ class VirtualEntity(RestoreEntity):
         self._virtual_removing = False
         self._pull_interval = config.get(CONF_PULL_INTERVAL, 0)
         self._source_entities = config.get(CONF_SOURCE_ENTITIES, [])
+        # Only unedited helpers may be reordered; users' sequences may rely on
+        # one source finishing before the next.
+        self._parallel_commands = unedited_helper_commands(
+            self._command_actions, config.get(CONF_AUTO_HELPER),
+        )
         self._command_actions = upgrade_mode_helpers(
             self._command_actions, domain, self._source_entities, config.get(CONF_AUTO_HELPER)
         )
@@ -887,7 +922,7 @@ class VirtualEntity(RestoreEntity):
             from .source_diagnostics import meaningful_change
 
             if meaningful_change(_event):
-                self._apply_templates()
+                self._queue_template_render()
 
         if source_entities:
             from .zigbee_refresh import async_watch_sources
@@ -918,7 +953,7 @@ class VirtualEntity(RestoreEntity):
 
             @callback
             def _async_template_changed(_event, _updates):
-                self._apply_templates()
+                self._queue_template_render()
 
             self._refresh_remove_listeners.append(
                 async_track_template_result(
@@ -1271,7 +1306,7 @@ class VirtualEntity(RestoreEntity):
             self._attr_icon = value
             return True
 
-        attribute_name = f"_attr_{name}"
+        attribute_name = self._native_attribute_name(name)
         current = getattr(self, attribute_name, None)
         value = self._coerce_like(current, value)
         if current == value:
@@ -1281,6 +1316,11 @@ class VirtualEntity(RestoreEntity):
 
     def _native_templates_applied(self) -> None:
         """Allow a platform to reconcile dependent native properties."""
+
+    @staticmethod
+    def _native_attribute_name(name: str) -> str:
+        """Return the attribute backing one native template property."""
+        return f"_attr_{name}"
 
     def _native_template_priority(self, name: str) -> int:
         """Apply capabilities and ranges before values which depend on them."""
@@ -1352,6 +1392,9 @@ class VirtualEntity(RestoreEntity):
             return spec.get("sequence", []), bool(spec.get("optimistic", True))
         return [spec], True
 
+    def _observe_user_command(self, command, args, kwargs) -> None:
+        """Hook: record user intent before command actions run."""
+
     def _preserve_optimistic_command_state(self, command, args, kwargs) -> bool:
         """Return whether an optimistic command waits for source state events."""
         return False
@@ -1379,6 +1422,10 @@ class VirtualEntity(RestoreEntity):
         sequence, optimistic = action_spec
         if not sequence:
             return optimistic
+        if command in self._parallel_commands:
+            sequence = parallel_source_sequence(
+                sequence, self._platform_domain, self._source_entities,
+            )
 
         signature = inspect.signature(method)
         bound = signature.bind_partial(self, *args, **kwargs)
@@ -1427,6 +1474,26 @@ class VirtualEntity(RestoreEntity):
             )
             if not uses_rendered_data:
                 self._command_scripts[command] = script
+        # Only exact generated pass-through setters may supersede a run.
+        generated_setter = command.startswith("set_") and any(
+            sequence == [{
+                "action": f"{self._platform_domain}.{command}",
+                "target": {ATTR_ENTITY_ID: target},
+                "data": "{{ command_data }}",
+            }]
+            for target in (
+                [self._source_entities, self._source_entities[0]]
+                if len(self._source_entities) == 1 else [self._source_entities]
+            )
+        )
+        if generated_setter:
+            runs = getattr(self, "_generated_setter_scripts", None)
+            if runs is None:
+                runs = self._generated_setter_scripts = {}
+            previous = runs.get(command)
+            runs[command] = script
+            if previous is not None:
+                await previous.async_stop()
         context = self._context or Context()
         run_variables = ScriptRunVariables.create_top_level(variables)
         run_variables["context"] = context
@@ -1608,12 +1675,20 @@ class VirtualEntity(RestoreEntity):
 
         service_data = {} if cross_domain_power_proxy else dict(command_data)
         if not cross_domain_power_proxy and key in SOURCE_MODE_COMMANDS:
-            for source in source_entities:
-                data = source_mode_data(domain, command, self.hass.states.get(source), service_data)
-                if data is not None:
-                    await self.hass.services.async_call(service_domain, service, {
-                        **data, ATTR_ENTITY_ID: [source],
-                    }, blocking=True, context=self._context or Context())
+            context = self._context or Context()
+            calls = [
+                self.hass.services.async_call(service_domain, service, {
+                    **data, ATTR_ENTITY_ID: [source],
+                }, blocking=True, context=context)
+                for source in source_entities
+                if (data := source_mode_data(
+                    domain, command, self.hass.states.get(source), service_data,
+                )) is not None
+            ]
+            # One slow or failing member must not hold back the others.
+            for result in await asyncio.gather(*calls, return_exceptions=True):
+                if isinstance(result, BaseException):
+                    raise result
             return
         service_data[ATTR_ENTITY_ID] = source_entities
         try:
@@ -1753,7 +1828,37 @@ class VirtualEntity(RestoreEntity):
             return
 
     @callback
+    def _queue_template_render(self):
+        """Merge the source and template listeners' notifications."""
+        if getattr(self, "_template_render_pending", False):
+            return
+        self._template_render_pending = True
+
+        async def render():
+            await asyncio.sleep(0)
+            self._template_render_pending = False
+            if not self._virtual_removing:
+                self._apply_templates()
+
+        self.hass.async_create_task(render(), "Virtual template render")
+
+    @callback
     def _apply_templates(self):
+        if self.hass and self.hass.loop.time() < getattr(self, "_command_hold_until", 0):
+            target = self._command_hold_target
+            if self._value_template:
+                try:
+                    rendered = self._render_template(self._value_template)
+                except (TemplateError, ValueError, TypeError):
+                    return
+                if str(rendered).lower() != str(target).lower():
+                    return
+            elif any(
+                (state := self.hass.states.get(source)) is None or state.state != target
+                for source in self._source_entities
+            ):
+                return
+            self._command_hold_until = 0
         if not self._is_air_quality:
             return self._apply_current_templates()
         self._refresh_air_quality_defaults()
@@ -1810,7 +1915,19 @@ class VirtualEntity(RestoreEntity):
                     for state in source_states if state is not None and state.entity_id not in missing
                 ))
                 if signature != self._aq_live_signature:
-                    self._aq_last_valid_at = dt_util.utcnow().isoformat()
+                    now = dt_util.utcnow()
+                    published = (
+                        dt_util.parse_datetime(self._aq_last_valid_at)
+                        if isinstance(self._aq_last_valid_at, str) else None
+                    )
+                    # Every distinct timestamp is a Recorder row. Refresh the
+                    # freshness marker on grade changes or at a coarse cadence.
+                    if (
+                        value != self._aq_last_valid
+                        or published is None
+                        or now - dt_util.as_utc(published) >= AQ_FRESHNESS_PUBLISH_INTERVAL
+                    ):
+                        self._aq_last_valid_at = now.isoformat()
                     self._aq_live_signature = signature
                 self._aq_last_valid = value
             elif self._aq_last_valid is not None:
@@ -1883,8 +2000,9 @@ class VirtualEntity(RestoreEntity):
 
         if self._value_template and apply_state_templates:
             try:
+                previous = self.state
                 self.set_state(self._render_template(self._value_template))
-                changed = True
+                changed = self.state != previous or changed
             except (OverflowError, TemplateError, TypeError, ValueError) as e:
                 self._aq_template_error = True
                 _LOGGER.warning(

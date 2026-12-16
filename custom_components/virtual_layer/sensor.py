@@ -71,6 +71,7 @@ DEPENDENCIES = [COMPONENT_DOMAIN]
 
 DEFAULT_SENSOR_VALUE = "0"
 CONF_STATE_CLASS = "state_class"
+METER_COMPARISON_REFRESH = timedelta(minutes=5)
 MAX_DIAGNOSTIC_SOURCE_ATTRIBUTES_BYTES = 10 * 1024
 
 
@@ -615,7 +616,9 @@ class VirtualSensor(VirtualEntity, SensorEntity):
         """Refresh the historical calendar reference even when sources are idle."""
         if self._meter_compare_cancel:
             self._meter_compare_cancel()
-        next_refresh = dt_util.utcnow() + timedelta(minutes=1)
+        # Long-term statistics have 5-minute resolution; refreshing faster
+        # only repeats Recorder queries and stores a moving anchor each time.
+        next_refresh = dt_util.utcnow() + METER_COMPARISON_REFRESH
 
         @callback
         def refresh(_now):

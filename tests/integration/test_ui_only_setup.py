@@ -185,6 +185,15 @@ from custom_components.virtual_layer.const import (
 from custom_components.virtual_layer.sensor import VirtualSensor
 
 
+
+def _choice_values(result) -> list:
+    """Return selectable values from a vol.In or SelectSelector field."""
+    validator = next(iter(result["data_schema"].schema.values()))
+    if hasattr(validator, "container"):
+        return list(validator.container)
+    options = validator.config["options"]
+    return [option["value"] if isinstance(option, dict) else option for option in options]
+
 def _yaml_value(value):
     """Return either a YAML editor object or serialized YAML."""
     return yaml.safe_load(value) if isinstance(value, str) and value else value
@@ -10742,7 +10751,7 @@ async def test_air_quality_uses_a_dedicated_matter_configuration_step(hass):
     result = await hass.config_entries.options.async_init(
         entry.entry_id, data={CONF_ACTION: ACTION_EDIT_ENTITY},
     )
-    entity_choices = next(iter(result["data_schema"].schema.values())).container
+    entity_choices = _choice_values(result)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_ENTITY_KEY: next(iter(entity_choices))},
     )
@@ -10798,7 +10807,7 @@ async def test_add_formaldehyde_air_quality_preserves_same_named_sensor(hass, tm
     result = await hass.config_entries.options.async_init(
         entry.entry_id, data={CONF_ACTION: ACTION_EDIT_ENTITY if via_edit else ACTION_ADD_ENTITY})
     if via_edit:
-        choices = next(iter(result["data_schema"].schema.values())).container
+        choices = _choice_values(result)
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {CONF_ENTITY_KEY: next(iter(choices))})
     result = await hass.config_entries.options.async_configure(
@@ -10867,7 +10876,7 @@ async def test_edit_air_quality_never_saves_before_final_form(hass, source_loade
     entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(
         entry.entry_id, data={CONF_ACTION: ACTION_EDIT_ENTITY})
-    choices = next(iter(result["data_schema"].schema.values())).container
+    choices = _choice_values(result)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_ENTITY_KEY: next(iter(choices))})
     result = await hass.config_entries.options.async_configure(
@@ -10958,7 +10967,7 @@ async def test_air_quality_measurement_recipe_precedes_templates_and_validates(h
     result = await hass.config_entries.options.async_init(
         entry.entry_id, data={CONF_ACTION: ACTION_EDIT_ENTITY},
     )
-    choices = next(iter(result["data_schema"].schema.values())).container
+    choices = _choice_values(result)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_ENTITY_KEY: next(iter(choices))},
     )

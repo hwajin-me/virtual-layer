@@ -233,3 +233,117 @@ move:
           min: 0
           mode: box
           unit_of_measurement: "m"
+# Entity configuration services for AI and automations.
+create_entity:
+  name: Create entity
+  description: Create an entity through the UI validation pipeline. Requires administrator access.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: "Optional Virtual Layer config entry ID."
+      selector:
+        text:
+    device_name:
+      name: Device name
+      description: "Select or create a Device by name."
+      required: true
+      selector:
+        text:
+    platform:
+      name: Platform
+      description: "Entity domain from list_entities supported_platforms."
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      description: "Entity display name."
+      required: true
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: "Explicit entity ID to create or manage."
+      selector:
+        text:
+    source_entities:
+      name: Sources
+      description: "Source entities used to generate UI-equivalent helpers."
+      selector:
+        entity:
+          multiple: true
+    options:
+      name: Options
+      description: "Mapping of entity form fields: icon, value_template, native_value_templates and other controls. Omitted update fields are preserved."
+      selector:
+        object:
+
+update_entity:
+  name: Update entity
+  description: Update an entity by ID or stable key. Requires administrator access.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: "Optional Virtual Layer config entry ID."
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: "Explicit entity ID to create or manage."
+      selector:
+        text:
+    entity_key:
+      name: Entity key
+      description: "Stable key returned by create_entity or list_entities."
+      selector:
+        text:
+    source_entities:
+      name: Sources
+      description: "Source entities used to generate UI-equivalent helpers."
+      selector:
+        entity:
+          multiple: true
+    options:
+      name: Options
+      description: "Mapping of entity form fields: icon, value_template, native_value_templates and other controls. Omitted update fields are preserved."
+      selector:
+        object:
+    helper_policy:
+      name: Helper policy
+      description: "automatic preserves customized fields; keep_current preserves templates; force_helper regenerates helper fields."
+      selector:
+        select:
+          options:
+            - automatic
+            - keep_current
+            - force_helper
+
+delete_entity:
+  name: Delete entity
+  description: Delete an entity, including damaged records. Requires administrator access.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: "Optional Virtual Layer config entry ID."
+      selector:
+        text:
+    entity_id:
+      name: Entity ID
+      description: "Explicit entity ID to create or manage."
+      selector:
+        text:
+    entity_key:
+      name: Entity key
+      description: "Stable key returned by create_entity or list_entities."
+      selector:
+        text:
+
+list_entities:
+  name: List entities
+  description: Return Devices, entities, supported platforms and native template property names. Requires administrator access.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: "Optional Virtual Layer config entry ID."
+      selector:
+        text:

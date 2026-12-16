@@ -16,6 +16,11 @@ two disagree.
 
 - Configuration is UI-only through config entries and options flows. Do not
   add YAML entity loading, import, backup, restore, or export flows.
+  The one approved exception is the admin-only service API in
+  `ai_services.py` (`create_entity`, `update_entity`, `delete_entity`,
+  `list_entities`) for AI/automation use. It must reuse the options-flow
+  pipeline (source prefill, helper policies, validation, stable entity keys)
+  rather than a separate schema, and persist only through config-entry options.
 - The user-facing grouping concept is `Device`, even though persisted legacy
   keys such as `group_name` remain for compatibility.
 - One Device may contain many virtual entities. All primary, information,
@@ -39,24 +44,17 @@ two disagree.
 
 ## Current Handoff Snapshot
 
-As of 2026-08-13, the working tree intentionally contains uncommitted changes.
-Do not reset, discard, or broadly rewrite them. The current changes include:
+As of 2026-12-16, the working tree intentionally contains uncommitted changes.
+Do not reset, discard, or broadly rewrite them. Notable contracts they add:
 
-- removal and migration of the legacy config-entry title suffix;
-- a blank initial Device-name input;
-- dedicated native-value Jinja inputs and helper generation across managed
-  entity domains;
-- source-aware fallback helpers for native properties, including properties
-  missing from the source's current attributes;
-- safer optional datetime, image, sensor, and vacuum values;
-- synchronized English/Korean descriptions and expanded coverage tests.
-
-The verified baseline immediately before this file was added was:
-
-- `645 passed` from the complete pytest suite;
-- Ruff syntax checks passed;
-- Docker all-domain smoke passed on Home Assistant 2026.7.4 with 46 domains and
-  73 entities, with no Virtual Layer warnings or errors.
+- `temperature_compat.py`: climate and water heater store native temperature
+  members; Core versions without them are served by a mixin;
+- generated per-source command actions run in parallel only while they equal
+  the saved `auto_helper` baseline; edited sequences keep their order;
+- opt-in floor-heating compensation, the admin service API, and Recorder write
+  limits for trackers, mirrors, air quality, meters, images, and GeoJSON maps;
+- `manifest.json` must not pin a package to a version Home Assistant also pins:
+  `cronsim==2.7` stopped the integration from loading on 2026.12.
 
 Always run `git status --short` before editing. Work with existing changes and
 never assume the checkout is clean just because the last test result was green.
@@ -157,11 +155,15 @@ than a blank field. Templates must be compiled and validated before persistence.
 
 Keep these defaults stable unless a product requirement explicitly changes:
 
-- Boolean-like values: `AND`.
+- Boolean-like values: `AND`, except combined lights.
+- Combined light power: `OR`. The group is on while any responding source is on;
+  unknown/unavailable sources are ignored, so one offline bulb does not turn the
+  group off.
 - Leak, smoke, gas, carbon-monoxide, moisture, problem, and safety binary
   sensors: `OR`, because any alarm is significant.
-- Motion/presence binary sensors: majority detection; once active, remain active
-  until all sources have been off for five minutes.
+- Motion binary sensors: majority detection; once active, remain active until
+  all sources have been off for five minutes (default hold).
+- Presence binary sensors: current majority, without a hold.
 - Numeric values: average of finite, available values.
 - Strings: ordered concatenation.
 - Date/time/datetime: latest valid value.
@@ -205,11 +207,18 @@ sensor/number device classes and units, not new domains.
 
 ## Generated Information And Debug Entities
 
-Each configured virtual entity produces:
+Source diagnostics live in attributes of the virtual entity itself
+(`source_configuration`, `source_diagnostics`), which Recorder excludes. There
+are no separate `_info` or `_debugN` entities. Each configured entity produces:
 
-- `<configured_object_id>_info`: configuration summary;
-- `<configured_object_id>_debug1`, `_debug2`, ...: one per source, including
-  source state, attributes, `last_updated`, and `last_changed`.
+- `button.debug_<domain>_<object_id>`: refreshes its diagnostics on demand;
+- one enabled source-usage mirror sensor per source, attached to the source's
+  existing device and showing the virtual entity's state.
+
+Mirrors must stay cheap for Recorder: an integration cannot opt an entity out
+of state rows, so `source_usage.py` limits writes. Discrete and availability
+changes are immediate (at most ten per five minutes); changing numbers are
+written once per five minutes, ending with the latest value.
 
 Additional generated entities include vacuum battery sensors and polygon zone
 and map entities. Generated IDs, names, icons, device IDs, and unique IDs must

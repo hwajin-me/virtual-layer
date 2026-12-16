@@ -57,6 +57,7 @@ from homeassistant.util import dt as dt_util
 from . import get_entity_configs
 from .const import *
 from .entity import VirtualEntity, nearest_step_value, virtual_schema
+from .temperature_compat import native_temperature_mixin, temperature_attribute
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -373,7 +374,7 @@ class GenericVirtualEntity(VirtualEntity, Entity):
             "state",
             "supported_features",
         }:
-            rendered = getattr(self, f"_attr_{name}", value)
+            rendered = getattr(self, self._native_attribute_name(name), value)
             if (
                 name not in self._domain_options
                 or self._domain_options[name] != rendered
@@ -1531,8 +1532,15 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
         self._refresh_supported_features()
 
 
-class VirtualWaterHeater(_NativeGenericMixin, VirtualEntity, WaterHeaterEntity):
+class VirtualWaterHeater(
+    _NativeGenericMixin,
+    VirtualEntity,
+    native_temperature_mixin(WaterHeaterEntity),
+    WaterHeaterEntity,
+):
     """Virtual water heater with target temperature and operation modes."""
+
+    _native_attribute_name = staticmethod(temperature_attribute)
 
     PLATFORM_DOMAIN = "water_heater"
     NATIVE_OPTION_KEYS = frozenset(
@@ -1561,23 +1569,23 @@ class VirtualWaterHeater(_NativeGenericMixin, VirtualEntity, WaterHeaterEntity):
                 self._attr_max_temp,
                 self._attr_min_temp,
             )
-        self._attr_temperature_unit = config.get("temperature_unit", "°C")
+        self._attr_native_temperature_unit = config.get("temperature_unit", "°C")
         self._attr_target_temperature_step = _safe_float(
             config.get("target_temperature_step", 1),
             1,
         )
         if self._attr_target_temperature_step <= 0:
             self._attr_target_temperature_step = 1
-        self._attr_current_temperature = self._measured_temperature(
+        self._attr_native_current_temperature = self._measured_temperature(
             config.get("current_temperature")
         )
-        self._attr_target_temperature = self._bounded_temperature(
+        self._attr_native_target_temperature = self._bounded_temperature(
             config.get("target_temperature")
         )
-        self._attr_target_temperature_high = self._bounded_temperature(
+        self._attr_native_target_temperature_high = self._bounded_temperature(
             config.get("target_temperature_high")
         )
-        self._attr_target_temperature_low = self._bounded_temperature(
+        self._attr_native_target_temperature_low = self._bounded_temperature(
             config.get("target_temperature_low")
         )
         self._attr_is_away_mode_on = (
@@ -1657,21 +1665,21 @@ class VirtualWaterHeater(_NativeGenericMixin, VirtualEntity, WaterHeaterEntity):
             if configured_operation in self._attr_operation_list
             else STATE_OFF
         )
-        self._attr_current_temperature = self._measured_temperature(
+        self._attr_native_current_temperature = self._measured_temperature(
             state.attributes.get(
                 "current_temperature",
-                self._attr_current_temperature,
+                self._attr_native_current_temperature,
             )
         )
-        self._attr_target_temperature = self._bounded_temperature(
+        self._attr_native_target_temperature = self._bounded_temperature(
             state.attributes.get(
                 "temperature",
-                self._attr_target_temperature,
+                self._attr_native_target_temperature,
             )
         )
         for attribute_name, target_name in (
-            (ATTR_TARGET_TEMP_HIGH, "_attr_target_temperature_high"),
-            (ATTR_TARGET_TEMP_LOW, "_attr_target_temperature_low"),
+            (ATTR_TARGET_TEMP_HIGH, "_attr_native_target_temperature_high"),
+            (ATTR_TARGET_TEMP_LOW, "_attr_native_target_temperature_low"),
         ):
             if (restored := state.attributes.get(attribute_name)) is not None:
                 if (temperature := self._bounded_temperature(restored)) is not None:
@@ -1725,7 +1733,7 @@ class VirtualWaterHeater(_NativeGenericMixin, VirtualEntity, WaterHeaterEntity):
             operation = self._normalize_operation(kwargs["operation_mode"])
             if operation not in self._attr_operation_list:
                 raise ValueError(f"Invalid water heater operation mode: {operation}")
-        self._attr_target_temperature = nearest_step_value(
+        self._attr_native_target_temperature = nearest_step_value(
             temperature,
             self._attr_min_temp,
             self._attr_max_temp,
@@ -1827,30 +1835,30 @@ class VirtualWaterHeater(_NativeGenericMixin, VirtualEntity, WaterHeaterEntity):
                 self._attr_max_temp,
                 self._attr_min_temp,
             )
-        self._attr_current_temperature = self._measured_temperature(
-            self._attr_current_temperature
+        self._attr_native_current_temperature = self._measured_temperature(
+            self._attr_native_current_temperature
         )
-        self._attr_target_temperature = self._bounded_temperature(
-            self._attr_target_temperature
+        self._attr_native_target_temperature = self._bounded_temperature(
+            self._attr_native_target_temperature
         )
-        self._attr_target_temperature_high = self._bounded_temperature(
-            self._attr_target_temperature_high
+        self._attr_native_target_temperature_high = self._bounded_temperature(
+            self._attr_native_target_temperature_high
         )
-        self._attr_target_temperature_low = self._bounded_temperature(
-            self._attr_target_temperature_low
+        self._attr_native_target_temperature_low = self._bounded_temperature(
+            self._attr_native_target_temperature_low
         )
         if (
-            self._attr_target_temperature_high is not None
-            and self._attr_target_temperature_low is not None
-            and self._attr_target_temperature_low
-            > self._attr_target_temperature_high
+            self._attr_native_target_temperature_high is not None
+            and self._attr_native_target_temperature_low is not None
+            and self._attr_native_target_temperature_low
+            > self._attr_native_target_temperature_high
         ):
             (
-                self._attr_target_temperature_low,
-                self._attr_target_temperature_high,
+                self._attr_native_target_temperature_low,
+                self._attr_native_target_temperature_high,
             ) = (
-                self._attr_target_temperature_high,
-                self._attr_target_temperature_low,
+                self._attr_native_target_temperature_high,
+                self._attr_native_target_temperature_low,
             )
         if self._attr_current_operation not in self._attr_operation_list:
             self._attr_current_operation = STATE_OFF

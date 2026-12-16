@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 ENABLED = "boiler_dynamic_control"
@@ -17,6 +18,85 @@ DEFAULT_FORMULA = (
 )
 INTERVAL = 60
 MIN_COMMAND_INTERVAL = 120
+
+# Defaults are deliberately inert until floor compensation is enabled.
+FLOOR_DEFAULTS = {
+    "floor_compensation_enabled": False, "slab_lag_minutes": 90,
+    "stop_margin": 0.2, "min_on_minutes": 10, "min_off_minutes": 10,
+    "restart_band": 0.3, "cycle_mode_writes": False,
+    "outdoor_temperature_entity_id": "", "water_at_0c": 40,
+    "weather_slope": 0.5, "water_ramp_c_per_min": 0.5,
+    "room_aggregation": "average", "room_weights": {},
+}
+FLOOR_BOUNDS = {
+    "slab_lag_minutes": (0, 180), "stop_margin": (0, 1),
+    "min_on_minutes": (0, 60), "min_off_minutes": (0, 60),
+    "restart_band": (0.1, 2), "water_at_0c": (20, 70),
+    "weather_slope": (0, 2), "water_ramp_c_per_min": (0.1, 2),
+}
+
+
+def aggregate_rooms(readings, mode="average", weights=None):
+    """Aggregate valid sensor pairs; zero total weight pauses control."""
+    readings = [(key, finite(value)) for key, value in readings]
+    readings = [(key, value) for key, value in readings if value is not None]
+    if not readings:
+        return None
+    if mode == "coldest":
+        return min(value for _, value in readings)
+    if mode == "weighted":
+        weighted = [(value, finite((weights or {}).get(key, 0))) for key, value in readings]
+        weighted = [(v, w) for v, w in weighted if w is not None and 0 < w <= 100]
+        total = sum(w for _, w in weighted)
+        return sum(v * w for v, w in weighted) / total if total else None
+    return sum(value / len(readings) for _, value in readings)
+
+
+@dataclass
+class FloorControl:
+    """Restorable cycle state; no timestamps need to enter recorder attributes."""
+    offset: float = 0
+    timestamp: float | None = None
+    target: float | None = None
+    cycle_start: float | None = None
+    cycle_stop: float | None = None
+    peak: float | None = None
+    active: bool = False
+    last_water: float | None = None
+    last_write: float | None = None
+
+    def restore(self, data):
+        if not isinstance(data, Mapping):
+            return
+        for name in ("timestamp", "target", "cycle_start", "cycle_stop", "peak", "last_water", "last_write"):
+            setattr(self, name, finite(data.get(name)))
+        self.offset = max(0, min(2, finite(data.get("offset")) or 0))
+        self.active = data.get("active") is True and self.cycle_start is not None
+
+    def as_dict(self):
+        return dict(vars(self))
+
+    def observe(self, now, room, target, rate, options):
+        if (self.timestamp is not None and now - self.timestamp > 1800
+                or self.target is not None and abs(target - self.target) > 1):
+            self.offset, self.peak, self.cycle_stop = 0, None, None
+            self.active, self.cycle_start = False, None
+        self.timestamp, self.target = now, target
+        projected = room + max(0, rate) * options.get("slab_lag_minutes", 90)
+        effective = target - self.offset
+        if self.active:
+            if (projected >= effective - options.get("stop_margin", 0.2)
+                    and now - self.cycle_start >= options.get("min_on_minutes", 10) * 60):
+                self.active, self.cycle_stop, self.peak = False, now, room
+        elif (projected < effective - options.get("restart_band", 0.3)
+              and (self.cycle_stop is None or now - self.cycle_stop >= options.get("min_off_minutes", 10) * 60)):
+            self.active, self.cycle_start = True, now
+        if self.peak is not None:
+            self.peak = max(self.peak, room)
+            if self.active or now - self.cycle_stop >= 10800:
+                self.offset = min(2, max(0, 0.9 * self.offset + 0.1 * max(0, self.peak - target)))
+                self.peak = None
+        return projected, effective
 
 
 def finite(value):
@@ -63,8 +143,15 @@ class ThermalHistory:
         rate = 0
         if len(self.samples) >= 2:
             duration = timestamp - self.samples[0][0]
-            if duration >= 60:
-                rate = finite((room - self.samples[0][1]) * (60 / duration)) or 0
+            if duration >= 300:
+                xs = [(t - timestamp) / 60 for t, _ in self.samples]
+                ys = [v for _, v in self.samples]
+                xmean, ymean = sum(xs) / len(xs), sum(ys) / len(ys)
+                denominator = sum((x - xmean) ** 2 for x in xs)
+                rate = finite(sum((x - xmean) * (y - ymean)
+                                  for x, y in zip(xs, ys)) / denominator) or 0
+                if abs(rate) < 0.01:
+                    rate = 0
         self.timestamp = timestamp
         self.was_heating = observed_heating
         return {

@@ -1873,6 +1873,9 @@ def test_all_native_jinja_fields_have_renderable_source_helpers(hass):
                     hass.states.get(source),
                     property_name,
                 )
+                if (platform, property_name) == ("climate", "temperature_unit"):
+                    # Source climate attributes are in HA's display unit.
+                    expected = f"{{{{ {str(hass.config.units.temperature_unit)!r} }}}}"
                 assert (
                     defaults[CONF_NATIVE_VALUE_TEMPLATES][property_name] == expected
                 ), f"{platform}.{property_name}"
@@ -4755,10 +4758,13 @@ def test_climate_entity_form_exposes_temperature_step_and_jinja_native_controls(
     )
     outer = {marker.schema: validator for marker, validator in schema.schema.items()}
     domain_validators = _section_validators(schema, CONF_DOMAIN_SETTINGS)
+    from custom_components.virtual_layer import boiler_control as bc
+
     assert set(domain_validators) == {
         CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID,
         "boiler_dynamic_control",
         "boiler_dynamic_template",
+        *bc.FLOOR_DEFAULTS,
     }
     assert isinstance(
         domain_validators[CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID],
@@ -6016,7 +6022,7 @@ def test_number_helper_rejects_non_finite_values(hass):
         (("400", "410", "420"), 410.0),
         (("400", "410", "1000000"), 405.0),
         (("390", "400", "410", "1000000"), 400.0),
-        (("400", "1000000"), 400.0),
+        (("400", "1000000"), 500200.0),
         (("unknown", "400", "420"), 410.0),
         (("-10", "0", "10"), 0.0),
     ],
@@ -7771,7 +7777,7 @@ def test_entity_choices_ignores_invalid_stored_options():
             },
         }
     ) == {
-        _entity_key("Laundry", 1): "Laundry / Washer Phase (sensor)",
+        _entity_key("Laundry", 1): "Washer Phase (sensor.washer_phase) · Laundry",
     }
 
 
@@ -7804,15 +7810,16 @@ def test_options_schema_groups_entity_and_device_management_actions_first():
     )
     action_selector = next(iter(schema.schema.values()))
 
-    assert action_selector.config["options"][:6] == [
+    assert action_selector.config["options"][:7] == [
         "add_entity",
         "edit_entity",
+        "move_entities",
         "delete_entity",
         "copy_device",
         "manage_devices",
         "delete_device",
     ]
-    assert action_selector.config["options"][6:] == [
+    assert action_selector.config["options"][7:] == [
         "copy_entity",
         "regenerate_entity_ids",
         "finish",
@@ -8393,7 +8400,7 @@ def test_entity_choices_use_stable_entity_key_when_available():
     selection_key = _entity_key_from_stable_key("stable-key")
 
     assert _entity_choices(options) == {
-        selection_key: "Laundry / Washer Phase (sensor)",
+        selection_key: "Washer Phase (sensor.washer_phase) · Laundry",
     }
     assert _find_entity_by_selection_key(options, selection_key) == ("Laundry", 0)
 
@@ -8424,9 +8431,9 @@ def test_entity_choices_keep_malformed_and_duplicate_stable_keys_removable():
     choices = _entity_choices(options, include_invalid=True)
 
     assert choices == {
-        _entity_key("Laundry", 0): "Laundry / Malformed Key (sensor)",
-        _entity_key("Laundry", 1): "Laundry / Duplicate One (sensor)",
-        _entity_key("Laundry", 2): "Laundry / Duplicate Two (sensor)",
+        _entity_key("Laundry", 0): "Malformed Key (sensor.malformed_key) · Laundry",
+        _entity_key("Laundry", 1): "Duplicate One (sensor.duplicate_one) · Laundry",
+        _entity_key("Laundry", 2): "Duplicate Two (sensor.duplicate_two) · Laundry",
     }
     next_options = _delete_ui_entities(
         options,

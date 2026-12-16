@@ -40,6 +40,7 @@ from homeassistant.helpers.config_validation import PLATFORM_SCHEMA
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoredExtraData
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import color as color_util
 
@@ -120,7 +121,7 @@ BASE_SCHEMA = virtual_schema(DEFAULT_LIGHT_VALUE, {
     vol.Optional(CONF_LIGHT_RESPONSE_DELAY, default=2): vol.All(
         vol.Coerce(int), vol.Range(min=0, max=30)
     ),
-    vol.Optional(CONF_LIGHT_RESPONSE_RETRIES, default=2): vol.All(
+    vol.Optional(CONF_LIGHT_RESPONSE_RETRIES, default=1): vol.All(
         vol.Coerce(int), vol.Range(min=0, max=10)
     ),
     vol.Optional(CONF_LIGHT_IGNORE_UNRESPONSIVE, default=True): cv.boolean,
@@ -174,6 +175,19 @@ def _as_color_temp_kelvin(
     if color_temp < 1000:
         color_temp = 1_000_000 / color_temp
     return max(1000, min(40000, round(color_temp)))
+
+
+def _kelvin_command(value, minimum, maximum):
+    """Parse explicit Kelvin without applying legacy mired conversion."""
+    if isinstance(value, bool):
+        raise ValueError("color_temp_kelvin must be a positive number")
+    try:
+        kelvin = float(value)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise ValueError("color_temp_kelvin must be a positive number") from err
+    if not math.isfinite(kelvin) or kelvin <= 0:
+        raise ValueError("color_temp_kelvin must be a positive number")
+    return max(minimum, min(maximum, round(kelvin)))
 
 
 def _as_brightness(value, fallback=None) -> int | None:
@@ -295,7 +309,7 @@ class VirtualLight(VirtualEntity, LightEntity):
         self._attr_effect = None
         self._attr_effect_list = None
         self._response_delay = config.get(CONF_LIGHT_RESPONSE_DELAY, 2)
-        self._response_retries = config.get(CONF_LIGHT_RESPONSE_RETRIES, 2)
+        self._response_retries = config.get(CONF_LIGHT_RESPONSE_RETRIES, 1)
         self._ignore_unresponsive = config.get(CONF_LIGHT_IGNORE_UNRESPONSIVE, True)
         self._response_refresh_cancel = None
         self._group_command_lock = asyncio.Lock()
@@ -339,7 +353,11 @@ class VirtualLight(VirtualEntity, LightEntity):
 
     async def async_added_to_hass(self) -> None:
         """Publish a capability-sanitized state after every setup or reload."""
+        self._light_restore_data = (
+            await self.async_get_last_extra_data() if self._persistent else None
+        )
         await super().async_added_to_hass()
+        self._light_restore_data = None
         # ``VirtualEntity`` restores state and then starts source templates.
         # Publish one final normalized snapshot after both steps complete so a
         # bridge reconnecting during a config-entry reload cannot cache old
@@ -347,6 +365,16 @@ class VirtualLight(VirtualEntity, LightEntity):
         self._reconcile_color_capabilities()
         self._update_attributes()
         self.async_write_ha_state()
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData:
+        """Keep hidden off-state values outside recorded state attributes."""
+        return RestoredExtraData({
+            name.removeprefix("_attr_"): getattr(self, name, None)
+            for name in (
+                "_attr_brightness", "_attr_color_mode", *self._COLOR_ATTRIBUTES,
+            )
+        })
 
     @property
     def brightness(self) -> int | None:
@@ -449,9 +477,14 @@ class VirtualLight(VirtualEntity, LightEntity):
         restored = self._restored_state_value(state, config)
         self._attr_is_on = str(restored).lower() == STATE_ON
 
+        attributes = state.attributes
+        extra = getattr(self, "_light_restore_data", None)
+        if extra is not None:
+            attributes = {**attributes, **extra.as_dict()}
+
         try:
             restored_color_mode = ColorMode(
-                state.attributes.get(ATTR_COLOR_MODE, ColorMode.ONOFF),
+                attributes.get(ATTR_COLOR_MODE, ColorMode.ONOFF),
             )
         except (TypeError, ValueError):
             restored_color_mode = ColorMode.ONOFF
@@ -462,7 +495,7 @@ class VirtualLight(VirtualEntity, LightEntity):
         )
         if self._attr_color_mode == ColorMode.BRIGHTNESS:
             self._attr_brightness = _as_brightness(
-                state.attributes.get(ATTR_BRIGHTNESS),
+                attributes.get(ATTR_BRIGHTNESS),
                 _as_brightness(
                     config.get(CONF_INITIAL_BRIGHTNESS),
                     DEFAULT_INITIAL_BRIGHTNESS,
@@ -470,14 +503,14 @@ class VirtualLight(VirtualEntity, LightEntity):
             )
         if self._attr_color_mode == ColorMode.HS:
             self._attr_hs_color = _as_hs_color(
-                state.attributes.get(ATTR_HS_COLOR),
+                attributes.get(ATTR_HS_COLOR),
                 _as_hs_color(
                     config.get(CONF_INITIAL_COLOR),
                     tuple(DEFAULT_INITIAL_COLOR),
                 ),
             )
             self._attr_brightness = _as_brightness(
-                state.attributes.get(ATTR_BRIGHTNESS),
+                attributes.get(ATTR_BRIGHTNESS),
                 _as_brightness(
                     config.get(CONF_INITIAL_BRIGHTNESS),
                     DEFAULT_INITIAL_BRIGHTNESS,
@@ -485,13 +518,13 @@ class VirtualLight(VirtualEntity, LightEntity):
             )
         if self._attr_color_mode == ColorMode.COLOR_TEMP:
             self._attr_color_temp_kelvin = _as_color_temp_kelvin(
-                state.attributes.get(
+                attributes.get(
                     ATTR_COLOR_TEMP_KELVIN,
                     config.get(CONF_INITIAL_COLOR_TEMP),
                 )
             )
             self._attr_brightness = _as_brightness(
-                state.attributes.get(ATTR_BRIGHTNESS),
+                attributes.get(ATTR_BRIGHTNESS),
                 _as_brightness(
                     config.get(CONF_INITIAL_BRIGHTNESS),
                     DEFAULT_INITIAL_BRIGHTNESS,
@@ -509,20 +542,31 @@ class VirtualLight(VirtualEntity, LightEntity):
                 self,
                 attribute_name,
                 _as_color_tuple(
-                    state.attributes.get(state_name),
+                    attributes.get(state_name),
                     length,
                     maximum,
                 ),
             )
             self._attr_brightness = _as_brightness(
-                state.attributes.get(ATTR_BRIGHTNESS),
+                attributes.get(ATTR_BRIGHTNESS),
                 _as_brightness(
                     config.get(CONF_INITIAL_BRIGHTNESS),
                     DEFAULT_INITIAL_BRIGHTNESS,
                 ),
             )
+        if extra is not None:
+            # Inactive colour values are intentionally absent from HA state,
+            # but remain part of the light's private restart snapshot.
+            self._attr_hs_color = _as_hs_color(attributes.get(ATTR_HS_COLOR))
+            self._attr_color_temp_kelvin = _as_color_temp_kelvin(
+                attributes.get(ATTR_COLOR_TEMP_KELVIN), None,
+            )
+            for attribute_name, state_name, length, maximum in color_specs.values():
+                setattr(self, attribute_name, _as_color_tuple(
+                    attributes.get(state_name), length, maximum,
+                ))
         if self._attr_effect_list:
-            effect = state.attributes.get(ATTR_EFFECT, config.get(CONF_INITIAL_EFFECT))
+            effect = attributes.get(ATTR_EFFECT, config.get(CONF_INITIAL_EFFECT))
             self._attr_effect = (
                 effect
                 if effect in (self._attr_effect_list or [])
@@ -536,10 +580,8 @@ class VirtualLight(VirtualEntity, LightEntity):
     def _update_attributes(self):
         """Return the state attributes."""
         super()._update_attributes()
-        # These attributes are integration-owned mirrors of LightEntity
-        # properties.  Remove a value left by an older capability profile
-        # before adding the properties that are valid now; ``dict.update`` on
-        # its own otherwise leaves a former colour value visible indefinitely.
+        # LightEntity owns standard attributes and active-mode conversion.
+        # Drop configured or legacy mirrors so they cannot override it.
         for name in (
             ATTR_BRIGHTNESS,
             ATTR_COLOR_MODE,
@@ -551,22 +593,15 @@ class VirtualLight(VirtualEntity, LightEntity):
             ATTR_RGB_COLOR,
             ATTR_RGBW_COLOR,
             ATTR_RGBWW_COLOR,
+            "color_temp",
+            "white_value",
+            "supported_color_modes",
+            "min_color_temp_kelvin",
+            "max_color_temp_kelvin",
+            "min_mireds",
+            "max_mireds",
         ):
             self._attr_extra_state_attributes.pop(name, None)
-        self._attr_extra_state_attributes.update({
-            name: value for name, value in (
-                (ATTR_BRIGHTNESS, self.brightness),
-                (ATTR_COLOR_MODE, self.color_mode),
-                (ATTR_COLOR_TEMP_KELVIN, self.color_temp_kelvin),
-                (ATTR_EFFECT, self._attr_effect),
-                (ATTR_EFFECT_LIST, self._attr_effect_list),
-                (ATTR_HS_COLOR, self.hs_color),
-                (ATTR_XY_COLOR, self.xy_color),
-                (ATTR_RGB_COLOR, self.rgb_color),
-                (ATTR_RGBW_COLOR, self.rgbw_color),
-                (ATTR_RGBWW_COLOR, self.rgbww_color),
-            ) if value is not None
-        })
         if self._command_sources:
             self._attr_extra_state_attributes.update({
                 "command_status": self._command_status(),
@@ -647,9 +682,9 @@ class VirtualLight(VirtualEntity, LightEntity):
 
         ct = kwargs.get(ATTR_COLOR_TEMP_KELVIN, None)
         if ct is not None and ColorMode.COLOR_TEMP in self._attr_supported_color_modes:
-            parsed_color_temp = _as_color_temp_kelvin(ct, None)
-            if parsed_color_temp is None:
-                raise ValueError("color_temp_kelvin must be a positive number")
+            parsed_color_temp = _kelvin_command(
+                ct, self.min_color_temp_kelvin, self.max_color_temp_kelvin,
+            )
             self._select_color(
                 ColorMode.COLOR_TEMP,
                 "_attr_color_temp_kelvin",
@@ -788,6 +823,9 @@ class VirtualLight(VirtualEntity, LightEntity):
     def _release_command_display(self):
         self._clear_command_display()
         self._apply_templates()
+        # Restoring the observed snapshot can precede template comparison, so
+        # an unchanged template still needs to publish the display rollback.
+        self._schedule_state_update()
 
     def _finish_command_check(self):
         if any(record["status"] in self._ACTIVE_COMMAND_STATES
@@ -861,10 +899,27 @@ class VirtualLight(VirtualEntity, LightEntity):
                     self._optimistic_cancel = None
                     self._release_command_display()
 
+            # Display expiry remains independent of transport completion.
             self._optimistic_cancel = async_call_later(
                 self.hass, self._optimistic_window, release
             )
         return revision
+
+    def _renew_command_display(self, revision):
+        if revision != self._group_revision or not self._group_authoritative:
+            return
+        if self._optimistic_cancel is not None:
+            self._optimistic_cancel()
+
+        @callback
+        def release(_now):
+            if revision == self._group_revision and not self._group_removed:
+                self._optimistic_cancel = None
+                self._release_command_display()
+
+        self._optimistic_cancel = async_call_later(
+            self.hass, self._optimistic_window, release
+        )
 
     async def _async_run_command_action(self, command, method, args, kwargs):
         sources = self._group_sources()
@@ -895,11 +950,13 @@ class VirtualLight(VirtualEntity, LightEntity):
                         return False
                     for source in sources:
                         self._mark_source_dispatch(source, revision, data)
+                    if self._group_authoritative:
+                        await method(self, *args, **kwargs)
+                        self.async_write_ha_state()
                     await super()._async_run_command_action(command, method, args, kwargs)
                     if revision != self._group_revision or self._group_removed:
                         return False
-                    if self._group_authoritative:
-                        await method(self, *args, **kwargs)
+                    self._renew_command_display(revision)
                     self._acknowledge_group_target()
                     for record in self._command_sources.values():
                         if record["status"] == "dispatching":
@@ -950,7 +1007,7 @@ class VirtualLight(VirtualEntity, LightEntity):
         }
         self._apply_templates()
         # This waits only for fast dispatch, never for physical feedback.
-        await asyncio.wait(tasks, timeout=0.05)
+        await asyncio.wait(tasks, timeout=0.15)
         return False
 
     def _queue_source_command(self, source, revision, command, data):
@@ -993,6 +1050,11 @@ class VirtualLight(VirtualEntity, LightEntity):
 
     async def _async_drain_source_commands(self, source):
         while not self._group_removed:
+            queued = self._source_pending_commands.get(source)
+            if queued is not None and queued[1] == "turn_on" and queued[2]:
+                # Leave transport time even with a deadline shorter than the
+                # usual slider window; coalescing must not consume the command.
+                await asyncio.sleep(min(0.1, self._command_timeout / 2))
             pending = self._source_pending_commands.pop(source, None)
             if pending is None:
                 return
@@ -1022,6 +1084,7 @@ class VirtualLight(VirtualEntity, LightEntity):
             finally:
                 _COMMAND_ACTION_CHAIN.reset(token)
             if revision == self._group_revision:
+                self._renew_command_display(revision)
                 if record["status"] == "dispatching":
                     record["status"] = "awaiting_feedback"
                 if not self._acknowledge_group_target():
@@ -1289,12 +1352,22 @@ class VirtualLight(VirtualEntity, LightEntity):
 
     def _apply_templates(self):
         """Observe source feedback independently of the display lease."""
+        previous_attributes = getattr(self, "_attr_extra_state_attributes", None)
+        previous = (self.state, self.brightness, self.color_mode,
+                    self.color_temp_kelvin, self.hs_color, self.xy_color,
+                    self.rgb_color, self.rgbw_color, self.rgbww_color,
+                    self.available)
         self._acknowledge_group_target()
         self._sync_untemplated_source_state()
         if not self._group_authoritative:
             super()._apply_templates()
             self._update_attributes()
-            self._schedule_state_update()
+            current = (self.state, self.brightness, self.color_mode,
+                       self.color_temp_kelvin, self.hs_color, self.xy_color,
+                       self.rgb_color, self.rgbw_color, self.rgbww_color,
+                       self.available)
+            if current != previous:
+                self._schedule_state_update()
             return
         # Continue refreshing availability, capabilities and diagnostics while
         # retaining the group's requested power, level and color values.
@@ -1313,7 +1386,8 @@ class VirtualLight(VirtualEntity, LightEntity):
             self._native_templates = native
             self._value_template = value
         self._update_attributes()
-        self._schedule_state_update()
+        if getattr(self, "_attr_extra_state_attributes", None) != previous_attributes:
+            self._schedule_state_update()
 
     async def async_will_remove_from_hass(self) -> None:
         self._group_removed = True
@@ -1343,6 +1417,13 @@ class VirtualLight(VirtualEntity, LightEntity):
             "color_temp": "color_temp_kelvin",
         }
         name = aliases.get(name, name)
+        if name == "hs_color" and isinstance(value, dict):
+            # Generated source helpers preserve the original channel format;
+            # perform conversion here with HA's colour utilities.
+            mode = value.get("mode")
+            if mode not in {"rgb", "rgbw", "rgbww"}:
+                raise ValueError("Invalid source colour mode")
+            return self._apply_native_template_value(f"{mode}_color", value.get("color"))
         # Lights omit level/color attributes while off, unavailable, or using
         # another color mode. Missing readings must not reject otherwise valid
         # source templates or erase the last usable target.
@@ -1380,6 +1461,16 @@ class VirtualLight(VirtualEntity, LightEntity):
             allowed_modes = self._matter_color_modes | {ColorMode.ONOFF}
             if self._matter_color_modes != {ColorMode.ONOFF}:
                 allowed_modes.add(ColorMode.BRIGHTNESS)
+            # RGB-family sources carry brightness and colour even though
+            # Matter's extended profile exposes HS/XY instead of RGB channels.
+            if value & {ColorMode.RGB, ColorMode.RGBW, ColorMode.RGBWW}:
+                mapped = next(
+                    (mode for mode in (ColorMode.HS, ColorMode.XY, ColorMode.BRIGHTNESS)
+                     if mode in allowed_modes),
+                    ColorMode.ONOFF,
+                )
+                value -= {ColorMode.RGB, ColorMode.RGBW, ColorMode.RGBWW}
+                value.add(mapped)
             value &= allowed_modes
             # Color modes already imply level control in Home Assistant.
             # BRIGHTNESS is valid alone, but not alongside a color mode.
@@ -1397,6 +1488,13 @@ class VirtualLight(VirtualEntity, LightEntity):
                 value = ColorMode(str(value))
             except ValueError as err:
                 raise ValueError(f"Invalid light color mode: {value}") from err
+            self._native_source_color_mode = value
+            if value in {ColorMode.RGB, ColorMode.RGBW, ColorMode.RGBWW}:
+                value = next(
+                    (mode for mode in (ColorMode.HS, ColorMode.XY, ColorMode.BRIGHTNESS)
+                     if mode in self._attr_supported_color_modes),
+                    ColorMode.ONOFF,
+                )
             if value not in self._attr_supported_color_modes and value != ColorMode.ONOFF:
                 raise ValueError(f"Unsupported light color mode: {value}")
         elif name == "brightness":
@@ -1416,6 +1514,22 @@ class VirtualLight(VirtualEntity, LightEntity):
             value = _as_color_tuple(value, lengths[name], 255)
             if value is None:
                 raise ValueError(f"{name} must contain valid 0..255 channels")
+            if name == "rgbw_color":
+                rgb = color_util.color_rgbw_to_rgb(*value)
+            elif name == "rgbww_color":
+                rgb = color_util.color_rgbww_to_rgb(
+                    *value, self._attr_min_color_temp_kelvin,
+                    self._attr_max_color_temp_kelvin,
+                )
+            else:
+                rgb = value
+            active_source = getattr(self, "_native_source_color_mode", None)
+            if active_source != ColorMode(name.removesuffix("_color")):
+                return super()._apply_native_template_value(name, value)
+            if ColorMode.HS in self._attr_supported_color_modes:
+                name, value = "hs_color", color_util.color_RGB_to_hs(*rgb)
+            elif ColorMode.XY in self._attr_supported_color_modes:
+                name, value = "xy_color", color_util.color_RGB_to_xy(*rgb)
         elif name == "color_temp_kelvin":
             value = _as_color_temp_kelvin(value, None)
             if value is None:

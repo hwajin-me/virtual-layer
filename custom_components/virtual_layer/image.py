@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import logging
 import math
 import mimetypes
@@ -113,6 +114,39 @@ async def async_setup_entry(
         for entity in get_entity_configs(hass, entry.data[ATTR_GROUP_NAME], PLATFORM_DOMAIN)
     ]
     async_add_entities(entities)
+
+
+_TOKEN_ONLY_ATTRIBUTES = frozenset({"access_token", "entity_picture"})
+
+
+def _only_token_rotated(event) -> bool:
+    """Return True when a source event only rotated its access token."""
+    data = getattr(event, "data", None)
+    if not isinstance(data, dict):
+        return False
+    old, new = data.get("old_state"), data.get("new_state")
+    if old is None or new is None or old.state != new.state:
+        return False
+    changed = {
+        key for key in set(old.attributes) | set(new.attributes)
+        if old.attributes.get(key) != new.attributes.get(key)
+    }
+    if not changed or not changed <= _TOKEN_ONLY_ATTRIBUTES:
+        return False
+    # entity_picture may point at a different image; only a URL whose sole
+    # difference is the token query parameter counts as a rotation.
+    return _without_token(old.attributes.get("entity_picture")) == _without_token(
+        new.attributes.get("entity_picture")
+    )
+
+
+def _without_token(url):
+    if not isinstance(url, str):
+        return url
+    parts = urlsplit(url)
+    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+             if key != "token"]
+    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 class VirtualImage(VirtualEntity, ImageEntity):
@@ -256,8 +290,12 @@ class VirtualImage(VirtualEntity, ImageEntity):
             )
 
     @callback
-    def _async_image_source_changed(self, _event) -> None:
+    def _async_image_source_changed(self, event) -> None:
         """Invalidate the image URL when an aliased or mapped source changes."""
+        if _only_token_rotated(event):
+            # Camera/image access tokens rotate every few minutes without any
+            # new picture; treating that as an update stores a row each time.
+            return
         # ImageEntity caches downloaded URL content indefinitely.  A source
         # state change is the integration's signal that the bytes behind the
         # same URL may have changed, so the inherited cache must be cleared.

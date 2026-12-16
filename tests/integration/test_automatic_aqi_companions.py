@@ -21,7 +21,7 @@ pytestmark = pytest.mark.integration
 async def test_formaldehyde_companion_and_matter_fallback(hass, tmp_path, monkeypatch, name):
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "hcho.json"))
     hass.states.async_set("sensor.physical_hcho", "0.003", {"device_class": "formaldehyde", "unit_of_measurement": "mg/m³"})
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.indoor_measurement",
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.indoor_measurement",
               CONF_NAME: name, CONF_SOURCE_ENTITIES: ["sensor.physical_hcho"],
               CONF_VALUE_TEMPLATE: "{{ states('sensor.physical_hcho') }}"}
     entry = MockConfigEntry(domain=COMPONENT_DOMAIN, data={ATTR_GROUP_NAME: "Air"},
@@ -61,7 +61,7 @@ async def test_legacy_sensor_aqi_migrates_domain_without_deleting_parent(hass, t
     from pytest_homeassistant_custom_component.common import mock_restore_cache
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "migration.json"))
     hass.states.async_set("sensor.raw_co2", "1000", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"})
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.room_co2", CONF_NAME: "Room CO2",
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.room_co2", CONF_NAME: "Room CO2",
               CONF_CLASS: "carbon_dioxide", CONF_UNIT_OF_MEASUREMENT: "ppm",
               CONF_SOURCE_ENTITIES: ["sensor.raw_co2"],
               CONF_VALUE_TEMPLATE: "{{ states('sensor.raw_co2') }}"}
@@ -106,7 +106,7 @@ async def test_binary_air_alarm_companion(hass, tmp_path, monkeypatch, device_cl
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "binary-aq.json"))
     source, parent = "binary_sensor.physical", "binary_sensor.virtual_alarm"
     hass.states.async_set(source, "off")
-    record = {CONF_PLATFORM: "binary_sensor", ATTR_ENTITY_ID: parent, CONF_NAME: name,
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "binary_sensor", ATTR_ENTITY_ID: parent, CONF_NAME: name,
               CONF_SOURCE_ENTITIES: [source], CONF_VALUE_TEMPLATE: "{{ states('binary_sensor.physical') }}"}
     if device_class:
         record[CONF_CLASS] = device_class
@@ -139,7 +139,7 @@ async def test_binary_air_alarm_companion(hass, tmp_path, monkeypatch, device_cl
 
 async def test_binary_air_alarm_without_initial_response_is_not_good(hass, tmp_path, monkeypatch):
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "missing-binary.json"))
-    record = {CONF_PLATFORM: "binary_sensor", ATTR_ENTITY_ID: "binary_sensor.co_alarm",
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "binary_sensor", ATTR_ENTITY_ID: "binary_sensor.co_alarm",
               CONF_NAME: "CO alarm", CONF_CLASS: "carbon_monoxide",
               CONF_SOURCE_ENTITIES: ["binary_sensor.missing"],
               CONF_VALUE_TEMPLATE: "{{ is_state('binary_sensor.missing', 'on') }}"}
@@ -157,7 +157,7 @@ async def test_classless_co_detector_zero_legacy_unit_survives_reload(hass, tmp_
     """A CO detector needs no device class to expose its zero-ppm AQ grade."""
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "classless-co.json"))
     parent = "sensor.carbon_monoxide_detector_co_detector_2_co"
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent,
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent,
               CONF_NAME: "CO_DETECTOR 2 CO", CONF_INITIAL_VALUE: 0,
               CONF_ATTRIBUTES: {"unit_of_measurement": "ppm"}}
     original = deepcopy(record)
@@ -192,7 +192,7 @@ async def test_unitless_composite_uses_its_value_with_consistent_source_units(ha
     for source, value in zip(sources, values):
         hass.states.async_set(source, str(value), {"device_class": quantity, "unit_of_measurement": "ppm"})
     parent = f"sensor.composite_{quantity}"
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent, CONF_NAME: quantity,
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent, CONF_NAME: quantity,
               CONF_CLASS: quantity, CONF_SOURCE_ENTITIES: sources,
               CONF_INITIAL_VALUE: str(sum(values) / 2),
               CONF_NATIVE_TEMPLATES: {"unit_of_measurement": "{{ none }}"}}
@@ -236,7 +236,7 @@ async def test_composite_unit_inheritance_does_not_guess_or_override(hass, tmp_p
     sources = ["sensor.co2_one", "sensor.co2_two"]
     for source, unit, value in zip(sources, ["ppm", second_unit], [1111, 974]):
         hass.states.async_set(source, str(value), {"device_class": "carbon_dioxide", "unit_of_measurement": unit})
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.composite_co2",
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.composite_co2",
               CONF_NAME: "Composite CO2", CONF_CLASS: "carbon_dioxide",
               CONF_SOURCE_ENTITIES: sources, CONF_INITIAL_VALUE: "1042.5",
               CONF_NATIVE_TEMPLATES: {"unit_of_measurement": "{{ " + (repr(parent_unit) if parent_unit else "none") + " }}"}}
@@ -255,7 +255,7 @@ async def test_companion_recovers_empty_recipe_when_native_metadata_arrives(hass
     source = "sensor.physical_co2"
     parent = "sensor.living_room_carbon_dioxide"
     hass.states.async_set(source, "1093")
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent,
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent,
               CONF_NAME: "Living Room Carbon Dioxide", CONF_SOURCE_ENTITIES: [source],
               CONF_VALUE_TEMPLATE: "{{ states('sensor.physical_co2') }}",
               CONF_NATIVE_TEMPLATES: {
@@ -300,7 +300,7 @@ async def test_documented_pollutant_companion_loads_with_custom_thresholds(hass,
     from custom_components.virtual_layer.air_quality_options import LEVELS
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "documented.meta.json"))
     parent = f"sensor.virtual_{quantity}"
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent, CONF_NAME: quantity,
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: parent, CONF_NAME: quantity,
               CONF_CLASS: quantity, CONF_UNIT_OF_MEASUREMENT: "μg/m³", CONF_INITIAL_VALUE: "3"}
     entry = MockConfigEntry(domain=COMPONENT_DOMAIN, data={ATTR_GROUP_NAME: "air"}, options={ATTR_DEVICES: {"Room": [record]}})
     entry.add_to_hass(hass)
@@ -327,7 +327,7 @@ async def test_source_profile_edit_after_removed_platform_and_reload(hass, tmp_p
 
     monkeypatch.setattr("custom_components.virtual_layer.cfg.default_meta_file", lambda hass: str(tmp_path / "reload.meta.json"))
     hass.states.async_set("sensor.physical", "25", {"device_class": "pm25", "unit_of_measurement": "μg/m³"})
-    record = {CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.virtual_pm25",
+    record = {"entity_key": "aq-record", CONF_PLATFORM: "sensor", ATTR_ENTITY_ID: "sensor.virtual_pm25",
               ATTR_ENTITY_KEY: "stable", CONF_NAME: "PM25", CONF_CLASS: "pm25",
               CONF_UNIT_OF_MEASUREMENT: "μg/m³", CONF_SOURCE_ENTITIES: ["sensor.physical"],
               CONF_VALUE_TEMPLATE: "{{ states('sensor.physical') }}"}
