@@ -56,6 +56,14 @@ Do not reset, discard, or broadly rewrite them. Notable contracts they add:
 - `manifest.json` must not pin a package to a version Home Assistant also pins:
   `cronsim==2.7` stopped the integration from loading on 2026.12.
 
+v1.1.17 (2026-12-21) adds: `ai_discovery.py`/`ai_llm.py` (discovery,
+suggestions, dry run, an admin-only LLM API sharing `ai_services.async_execute`),
+`setpoint_compensation.py` (room-sensor AC/heat-pump compensation, exclusive
+with dynamic boiler control), a slab projection of `trend × lag ÷ 2` capped at
+1.5 °C with two-way learning, combined light power OR for untemplated groups,
+exact `volume_set`, 120 s tracker clock-skew tolerance and an optional local
+alarm code (never published).
+
 Always run `git status --short` before editing. Work with existing changes and
 never assume the checkout is clean just because the last test result was green.
 

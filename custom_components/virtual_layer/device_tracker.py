@@ -50,6 +50,7 @@ from . import (
     get_entity_from_domain,
 )
 from .const import *
+from .recorder_policy import RECORDER_EXCLUDED_ATTRIBUTES
 from .entity import VirtualEntity, repair_legacy_template_data, virtual_schema
 from .dawarich import (
     DawarichClient, DawarichError, family_point, normalize_config as normalize_dawarich_config,
@@ -150,6 +151,14 @@ ESPRESENSE_ANCHOR_KEYS = {
 DEFAULT_ESPRESENSE_MAX_AGE_SECONDS = 30
 
 
+MAX_GPS_ACCURACY_METERS = 100_000.0
+
+
+# Phones and BLE bridges with slightly fast clocks report a few seconds into
+# the future; tolerate that instead of rejecting every report.
+MAX_SOURCE_CLOCK_SKEW = timedelta(seconds=120)
+
+
 def _safe_gps_accuracy(value) -> float | None:
     """Return a finite non-negative GPS accuracy without coercing booleans."""
     if isinstance(value, bool):
@@ -160,7 +169,20 @@ def _safe_gps_accuracy(value) -> float | None:
         return None
     if not isfinite(accuracy) or accuracy < 0:
         return None
-    return accuracy
+    # A hostile/garbage radius (1e308) would make every zone match; nothing
+    # useful is coarser than a regional fix.
+    return min(accuracy, MAX_GPS_ACCURACY_METERS)
+
+
+def _optional_rule_float(value) -> float | None:
+    """Read a legacy rule bound without letting a bad value stop updates."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if isfinite(parsed) else None
 
 
 PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
@@ -508,6 +530,20 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
     # TrackerEntity forces a Recorder row for every write when not polling.
     # Periodic re-evaluation timers would then store identical states forever.
     _attr_force_update = False
+    # Per-source bookkeeping changes on every heartbeat of every source and
+    # would otherwise add a new attributes row each time.  It remains in the
+    # live state (and therefore RestoreState); only history skips it.
+    _unrecorded_attributes = RECORDER_EXCLUDED_ATTRIBUTES | frozenset({
+        ATTR_LOCATION_SOURCE_OBSERVATIONS,
+        ATTR_LOCATION_SOURCE_POSITIONS,
+        ATTR_LOCATION_SOURCE_LAST_MOVED,
+        ATTR_LOCATION_REJECTED_SOURCES,
+        ATTR_LOCATION_LAST_SEEN,
+        ATTR_LOCATION_PRESENCE_SOURCES,
+        ATTR_LOCATION_BLE_DISTANCE,
+        ATTR_LOCATION_MEDIAN_LATITUDE,
+        ATTR_LOCATION_MEDIAN_LONGITUDE,
+    })
 
     @property
     def force_update(self) -> bool:
@@ -542,6 +578,7 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
         self._presence_classification = bool(
             config.get(CONF_PRESENCE_CLASSIFICATION, False)
         )
+        self._condition_templates: dict[str, Template] = {}
         self._polygon_config = self._normalize_polygon_config(
             config.get(CONF_POLYGONAL_ZONE),
             config.get(CONF_SOURCE_ENTITIES),
@@ -1142,16 +1179,16 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
             return False
         now = dt_util.utcnow()
         observed = self._source_observation_time(state)
-        max_age = rule.get("max_age_seconds")
-        if max_age is not None and (observed is None or not timedelta(0) <= now - observed <= timedelta(
-            seconds=float(max_age)
+        max_age = _optional_rule_float(rule.get("max_age_seconds"))
+        if max_age is not None and (observed is None or not -MAX_SOURCE_CLOCK_SKEW <= now - observed <= timedelta(
+            seconds=max(0.0, min(max_age, 10 * 365 * 86400.0))
         )):
             return False
         accuracy = self._source_accuracy(state)
         if accuracy is None:
             return False
-        max_accuracy = rule.get("max_gps_accuracy")
-        if max_accuracy is not None and accuracy > float(max_accuracy):
+        max_accuracy = _optional_rule_float(rule.get("max_gps_accuracy"))
+        if max_accuracy is not None and accuracy > max_accuracy:
             return False
         condition = rule.get("condition_template")
         if condition:
@@ -1159,7 +1196,16 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 person_entity_id = self._polygon_config.get(
                     CONF_POLYGON_PERSON_ENTITY,
                 )
-                result = Template(condition, self.hass).async_render(
+                template = self._condition_templates.get(condition)
+                if template is None:
+                    # Compile once per rule text instead of on every source
+                    # event for every source.
+                    if len(self._condition_templates) > 64:
+                        self._condition_templates.clear()
+                    template = self._condition_templates[condition] = Template(
+                        condition, self.hass,
+                    )
+                result = template.async_render(
                     variables={
                         "source": state,
                         "source_entity_id": entity_id,
@@ -1174,7 +1220,9 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 )
                 if not cv.boolean(result):
                     return False
-            except (TemplateError, TypeError, ValueError) as err:
+            except (TemplateError, TypeError, ValueError, vol.Invalid) as err:
+                # cv.boolean raises vol.Invalid (not ValueError) for "", None
+                # or "maybe"; an escaping error stopped every tracker update.
                 _LOGGER.warning("Ignoring polygon source %s: %s", entity_id, err)
                 return False
         return True
@@ -1195,7 +1243,7 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 or state.state in {STATE_UNAVAILABLE, STATE_UNKNOWN}
                 or (position := self._position_from_state(self.hass, state)) is None
                 or (observed := self._source_observation_time(state)) is None
-                or observed > dt_util.utcnow()
+                or observed > dt_util.utcnow() + MAX_SOURCE_CLOCK_SKEW
             ):
                 continue
             rule = rules.get(entity_id, {})
@@ -1560,8 +1608,10 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 reported = self._source_report_time(state)
                 if reported is None:
                     rejected[entity_id] = "invalid_timestamp"
-                elif not timedelta(0) <= now - reported <= window:
-                    rejected[entity_id] = "future_timestamp" if reported > now else "stale"
+                elif not -MAX_SOURCE_CLOCK_SKEW <= now - reported <= window:
+                    rejected[entity_id] = (
+                        "future_timestamp" if reported > now + MAX_SOURCE_CLOCK_SKEW else "stale"
+                    )
         for mapping in (
             self._source_positions, self._source_last_moved, self._source_history,
             self._source_motion_anchors, self._source_rejected_positions, self._source_reported,
@@ -1578,9 +1628,10 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 reason = "unavailable"
             elif timestamp is None or reported is None:
                 reason = "invalid_timestamp"
-            elif timestamp > now or reported > now:
+            elif (timestamp > now + MAX_SOURCE_CLOCK_SKEW
+                  or reported > now + MAX_SOURCE_CLOCK_SKEW):
                 reason = "future_timestamp"
-            elif not timedelta(0) <= now - reported <= window:
+            elif not -MAX_SOURCE_CLOCK_SKEW <= now - reported <= window:
                 reason = "stale"
             elif accuracy is None or accuracy > max_accuracy:
                 reason = "accuracy"
@@ -1675,7 +1726,7 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
         last_moved = self._source_last_moved.get(entity_id)
         if last_moved is None:
             return False
-        return timedelta(0) <= now - last_moved <= timedelta(
+        return -MAX_SOURCE_CLOCK_SKEW <= now - last_moved <= timedelta(
             seconds=self._location_policy()[CONF_LOCATION_HELPER_PRIORITY_WINDOW_SECONDS],
         )
 
@@ -1720,7 +1771,7 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
             history = self._source_history.get(entity_id, [])
             observed = history[-1][1] if history else self._source_observation_time(source_states[entity_id])
             if (
-                timedelta(0) <= now - observed <= window
+                -MAX_SOURCE_CLOCK_SKEW <= now - observed <= window
                 and (entity_id == current or self._distance_meters(position, median) > threshold)
             ):
                 outliers.append(entity_id)
@@ -1790,7 +1841,7 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 state is None or entity_id.split(".", 1)[0] != "sensor"
                 or state.state in {STATE_UNKNOWN, STATE_UNAVAILABLE}
                 or (reported := self._source_report_time(state)) is None
-                or not timedelta(0) <= now - reported <= window
+                or not -MAX_SOURCE_CLOCK_SKEW <= now - reported <= window
             ):
                 continue
             value = state.attributes.get(
@@ -1848,7 +1899,7 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
             if self._is_local_presence_source(entity_id, state)
             and (state.attributes.get("source_type") == "router" or (
                 (reported := self._source_report_time(state)) is not None
-                and timedelta(0) <= now - reported
+                and -MAX_SOURCE_CLOCK_SKEW <= now - reported
                 <= timedelta(seconds=self._location_policy()[CONF_LOCATION_HELPER_PRIORITY_WINDOW_SECONDS])
             ))
         ]
@@ -1917,6 +1968,19 @@ class VirtualDeviceTracker(TrackerEntity, VirtualEntity):
                 if state is not None
                 and entity_id not in self._virtual_attributes[ATTR_LOCATION_REJECTED_SOURCES]
             ]
+            if not known_states:
+                # A phone resting at home stops reporting; once its fix ages
+                # past the priority window it is "stale", not evidence of
+                # leaving.  Fall back to the sources' own zone states rather
+                # than publishing not_home (which fires away automations).
+                rejected_reasons = self._virtual_attributes[ATTR_LOCATION_REJECTED_SOURCES]
+                known_states = [
+                    state.state for entity_id, state in source_states.items()
+                    if state is not None
+                    and state.state not in {STATE_UNKNOWN, STATE_UNAVAILABLE}
+                    and isinstance(rejected_reasons, dict)
+                    and rejected_reasons.get(entity_id) == "stale"
+                ]
             self._priority_source = None
             self._virtual_attributes.update(
                 {

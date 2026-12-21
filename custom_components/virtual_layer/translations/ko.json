@@ -461,7 +461,13 @@
               "weather_slope": "외기 보정 기울기",
               "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
               "room_aggregation": "실내 온도 집계",
-              "room_weights": "실내 센서 가중치"
+              "room_weights": "실내 센서 가중치",
+              "alarm_code": "로컬 경보 코드",
+              "setpoint_compensation_enabled": "실내 센서 기반 설정 온도 보정",
+              "compensation_max_offset": "최대 보정 폭(°C)",
+              "compensation_deadband": "실내 오차 무시 범위(°C)",
+              "compensation_integral_gain": "학습 속도(°C/°C·h)",
+              "compensation_min_interval_minutes": "자동 전송 최소 간격(분)"
             },
             "data_description": {
               "polygon_geojson_json": "이름이 지정된 Polygon 또는 MultiPolygon Feature를 포함하는 선택 GeoJSON FeatureCollection입니다. device_tracker에서만 사용합니다.",
@@ -514,7 +520,7 @@
               "configure_air_quality_sources": "원본 센서는 유지됩니다. 합산 측정값 또는 각 원본별로 단위·속성·5개 역치·6개 등급·수식을 설정합니다. 서로 다른 오염물질은 평균하지 않고 최악 등급을 사용합니다.",
               "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요.",
               "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
-              "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+              "slab_lag_minutes": "난방을 멈춘 뒤 바닥이 실내를 계속 데우는 시간(0–180분)입니다. 추가 상승 예측치는 현재 상승 추세 × 이 시간 ÷ 2이며 최대 1.5°C입니다.",
               "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
               "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
               "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
@@ -525,7 +531,13 @@
               "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
               "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
               "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
-              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
+              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다.",
+              "alarm_code": "선택 사항입니다. 설정하면 해제할 때(그리고 '설정 시 코드 필요'가 켜져 있으면 설정할 때) 이 코드를 입력해야 합니다. 통합 옵션에만 저장되며 속성에는 표시되지 않습니다. 비워 두면 원본 패널의 코드 확인에 맡깁니다.",
+              "setpoint_compensation_enabled": "에어컨·히트펌프용입니다. 기기 자체 온도계가 아니라 선택한 실내 센서가 목표 온도에 도달하도록 보정된 설정 온도를 기기에 보냅니다. 온도조절 원본 1개와 실내 센서가 필요하며, 동적 보일러 제어와 함께 쓸 수 없습니다.",
+              "compensation_max_offset": "목표 온도와 기기에 보내는 설정 온도의 최대 차이입니다(0.5–6).",
+              "compensation_deadband": "이 범위 안의 실내 오차는 학습된 보정값을 바꾸지 않습니다(0–2).",
+              "compensation_integral_gain": "지속되는 실내 오차가 보정값을 얼마나 빨리 바꾸는지 정합니다. 0이면 기기·실내 센서 차이만 사용합니다(0–3).",
+              "compensation_min_interval_minutes": "자동 보정 전송 빈도를 제한합니다. 사용자가 직접 바꾼 목표 온도는 즉시 보냅니다(1–60)."
             }
           },
           "native_value_templates": {
@@ -1062,7 +1074,7 @@
           "boiler_dynamic_control": "보일러 climate 소스 1개에 대한 주기적 보정을 활성화합니다. 보일러+에어컨 복합 소스는 지원하지 않습니다. 다음 화면에서 실내 온도 센서를 선택하고 가상 온도 단위는 섭씨로 설정하세요. 보일러 current_temperature는 온수 온도여야 합니다. 온도 명령은 동적 제어가 담당하고 전원·모드 액션은 유지합니다.",
           "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요.",
           "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
-          "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+          "slab_lag_minutes": "난방을 멈춘 뒤 바닥이 실내를 계속 데우는 시간(0–180분)입니다. 추가 상승 예측치는 현재 상승 추세 × 이 시간 ÷ 2이며 최대 1.5°C입니다.",
           "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
           "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
           "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
@@ -2167,7 +2179,13 @@
               "weather_slope": "외기 보정 기울기",
               "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
               "room_aggregation": "실내 온도 집계",
-              "room_weights": "실내 센서 가중치"
+              "room_weights": "실내 센서 가중치",
+              "alarm_code": "로컬 경보 코드",
+              "setpoint_compensation_enabled": "실내 센서 기반 설정 온도 보정",
+              "compensation_max_offset": "최대 보정 폭(°C)",
+              "compensation_deadband": "실내 오차 무시 범위(°C)",
+              "compensation_integral_gain": "학습 속도(°C/°C·h)",
+              "compensation_min_interval_minutes": "자동 전송 최소 간격(분)"
             },
             "data_description": {
               "polygon_geojson_json": "이름이 지정된 Polygon 또는 MultiPolygon Feature를 포함하는 선택 GeoJSON FeatureCollection입니다. device_tracker에서만 사용합니다.",
@@ -2220,7 +2238,7 @@
               "configure_air_quality_sources": "원본 센서는 유지됩니다. 합산 측정값 또는 각 원본별로 단위·속성·5개 역치·6개 등급·수식을 설정합니다. 서로 다른 오염물질은 평균하지 않고 최악 등급을 사용합니다.",
               "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요.",
               "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
-              "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+              "slab_lag_minutes": "난방을 멈춘 뒤 바닥이 실내를 계속 데우는 시간(0–180분)입니다. 추가 상승 예측치는 현재 상승 추세 × 이 시간 ÷ 2이며 최대 1.5°C입니다.",
               "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
               "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
               "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
@@ -2231,7 +2249,13 @@
               "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
               "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
               "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
-              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
+              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다.",
+              "alarm_code": "선택 사항입니다. 설정하면 해제할 때(그리고 '설정 시 코드 필요'가 켜져 있으면 설정할 때) 이 코드를 입력해야 합니다. 통합 옵션에만 저장되며 속성에는 표시되지 않습니다. 비워 두면 원본 패널의 코드 확인에 맡깁니다.",
+              "setpoint_compensation_enabled": "에어컨·히트펌프용입니다. 기기 자체 온도계가 아니라 선택한 실내 센서가 목표 온도에 도달하도록 보정된 설정 온도를 기기에 보냅니다. 온도조절 원본 1개와 실내 센서가 필요하며, 동적 보일러 제어와 함께 쓸 수 없습니다.",
+              "compensation_max_offset": "목표 온도와 기기에 보내는 설정 온도의 최대 차이입니다(0.5–6).",
+              "compensation_deadband": "이 범위 안의 실내 오차는 학습된 보정값을 바꾸지 않습니다(0–2).",
+              "compensation_integral_gain": "지속되는 실내 오차가 보정값을 얼마나 빨리 바꾸는지 정합니다. 0이면 기기·실내 센서 차이만 사용합니다(0–3).",
+              "compensation_min_interval_minutes": "자동 보정 전송 빈도를 제한합니다. 사용자가 직접 바꾼 목표 온도는 즉시 보냅니다(1–60)."
             }
           },
           "native_value_templates": {
@@ -2778,7 +2802,7 @@
           "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요.",
           "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다.",
           "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
-          "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+          "slab_lag_minutes": "난방을 멈춘 뒤 바닥이 실내를 계속 데우는 시간(0–180분)입니다. 추가 상승 예측치는 현재 상승 추세 × 이 시간 ÷ 2이며 최대 1.5°C입니다.",
           "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
           "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
           "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
@@ -2822,7 +2846,7 @@
           "boiler_dynamic_template": "기본식은 실내 온도 차이, 상승률, 잔열을 반영합니다. 변수: temperature(실내 목표), room_temperature(센서 평균), boiler_water_temperature(온수 온도), room_temperature_rate(°C/분), heating_elapsed_minutes(관측 가열 시간), heat_accumulation(감쇠 누적 °C·분), base_water_temperature(기본 변환 결과). 섭씨 온수 목표를 반환합니다. 활성화 시 60초마다 계산하며 명령 간격은 최소 120초, 변경 폭은 최대 2°C이고 보일러 범위도 적용합니다. 입력 누락 시 명령을 중지합니다. 계수는 난방 환경에 맞게 조정하세요.",
           "boiler_temperature_calibration_enabled": "보일러가 실내 목표 온도를 그대로 받는 경우 끄세요. 수식은 나중에 다시 사용할 수 있도록 유지합니다. 동적 보정에서는 실내 목표 온도를 기본 난방수 온도로 사용합니다.",
           "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
-          "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+          "slab_lag_minutes": "난방을 멈춘 뒤 바닥이 실내를 계속 데우는 시간(0–180분)입니다. 추가 상승 예측치는 현재 상승 추세 × 이 시간 ÷ 2이며 최대 1.5°C입니다.",
           "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
           "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
           "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
@@ -3057,7 +3081,13 @@
               "weather_slope": "외기 보정 기울기",
               "water_ramp_c_per_min": "출수 상승 제한(°C/분)",
               "room_aggregation": "실내 온도 집계",
-              "room_weights": "실내 센서 가중치"
+              "room_weights": "실내 센서 가중치",
+              "alarm_code": "로컬 경보 코드",
+              "setpoint_compensation_enabled": "실내 센서 기반 설정 온도 보정",
+              "compensation_max_offset": "최대 보정 폭(°C)",
+              "compensation_deadband": "실내 오차 무시 범위(°C)",
+              "compensation_integral_gain": "학습 속도(°C/°C·h)",
+              "compensation_min_interval_minutes": "자동 전송 최소 간격(분)"
             },
             "data_description": {
               "polygon_geojson_json": "이름이 지정된 Polygon 또는 MultiPolygon Feature를 포함하는 선택 GeoJSON FeatureCollection입니다. device_tracker에서만 사용합니다.",
@@ -3110,7 +3140,7 @@
               "configure_air_quality_sources": "원본 센서는 유지됩니다. 합산 측정값 또는 각 원본별로 단위·속성·5개 역치·6개 등급·수식을 설정합니다. 서로 다른 오염물질은 평균하지 않고 최악 등급을 사용합니다.",
               "polygon_catalog_ids": "GeoJson Device Group의 공용 구역을 여러 개 선택할 수 있습니다. GeoJSON 등록·수정은 해당 그룹의 구성에서 진행하세요.",
               "floor_compensation_enabled": "동적 보일러 제어와 함께 축열 예측 제어를 사용합니다.",
-              "slab_lag_minutes": "온도 예측 시간: 0–180분.",
+              "slab_lag_minutes": "난방을 멈춘 뒤 바닥이 실내를 계속 데우는 시간(0–180분)입니다. 추가 상승 예측치는 현재 상승 추세 × 이 시간 ÷ 2이며 최대 1.5°C입니다.",
               "stop_margin": "목표보다 0–1°C 낮을 때 출수 목표를 낮춥니다.",
               "min_on_minutes": "최소 난방 유지 시간: 0–60분.",
               "min_off_minutes": "재시작 전 대기 시간: 0–60분.",
@@ -3121,7 +3151,13 @@
               "weather_slope": "외기 1°C 상승당 출수 감소량: 0–2.",
               "water_ramp_c_per_min": "목표 출수 상승 제한: 0.1–2°C/분.",
               "room_aggregation": "average(평균), coldest(최저), weighted(가중). 사용 불가 센서는 제외합니다.",
-              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다."
+              "room_weights": "센서 ID별 0–100 가중치. 합계가 0이면 쓰기를 중단합니다.",
+              "alarm_code": "선택 사항입니다. 설정하면 해제할 때(그리고 '설정 시 코드 필요'가 켜져 있으면 설정할 때) 이 코드를 입력해야 합니다. 통합 옵션에만 저장되며 속성에는 표시되지 않습니다. 비워 두면 원본 패널의 코드 확인에 맡깁니다.",
+              "setpoint_compensation_enabled": "에어컨·히트펌프용입니다. 기기 자체 온도계가 아니라 선택한 실내 센서가 목표 온도에 도달하도록 보정된 설정 온도를 기기에 보냅니다. 온도조절 원본 1개와 실내 센서가 필요하며, 동적 보일러 제어와 함께 쓸 수 없습니다.",
+              "compensation_max_offset": "목표 온도와 기기에 보내는 설정 온도의 최대 차이입니다(0.5–6).",
+              "compensation_deadband": "이 범위 안의 실내 오차는 학습된 보정값을 바꾸지 않습니다(0–2).",
+              "compensation_integral_gain": "지속되는 실내 오차가 보정값을 얼마나 빨리 바꾸는지 정합니다. 0이면 기기·실내 센서 차이만 사용합니다(0–3).",
+              "compensation_min_interval_minutes": "자동 보정 전송 빈도를 제한합니다. 사용자가 직접 바꾼 목표 온도는 즉시 보냅니다(1–60)."
             }
           },
           "native_value_templates": {
@@ -4743,6 +4779,10 @@
         "options": {
           "name": "옵션",
           "description": "icon, value_template, native_value_templates 등 엔티티 양식 필드의 매핑입니다. 수정 시 생략한 필드는 유지됩니다."
+        },
+        "dry_run": {
+          "name": "미리보기",
+          "description": "저장하지 않고 검증한 뒤 저장될 엔티티를 반환합니다."
         }
       }
     },
@@ -4773,6 +4813,10 @@
         "helper_policy": {
           "name": "도우미 정책",
           "description": "automatic은 사용자 수정 필드를, keep_current는 템플릿을 유지합니다. force_helper는 도우미를 다시 생성합니다."
+        },
+        "dry_run": {
+          "name": "미리보기",
+          "description": "저장하지 않고 검증한 뒤 저장될 엔티티를 반환합니다."
         }
       }
     },
@@ -4985,9 +5029,72 @@
           "description": "GPS 좌표의 정확도 반경입니다."
         }
       }
+    },
+    "discover_sources": {
+      "name": "원본 엔티티 찾기",
+      "description": "AI가 원본을 고를 수 있도록 실제 엔티티의 영역, 기기, 기능을 반환합니다. 관리자 권한이 필요합니다.",
+      "fields": {
+        "domains": {
+          "name": "도메인",
+          "description": "이 엔티티 도메인만 반환합니다. 예: light, sensor"
+        },
+        "area": {
+          "name": "영역",
+          "description": "영역 이름 또는 ID입니다."
+        },
+        "device_class": {
+          "name": "기기 클래스",
+          "description": "이 기기 클래스를 가진 엔티티만 반환합니다."
+        },
+        "search": {
+          "name": "검색",
+          "description": "엔티티 ID, 이름, 기기, 영역에서 찾을 텍스트입니다."
+        },
+        "include_virtual": {
+          "name": "가상 엔티티 포함",
+          "description": "Virtual Layer가 만든 엔티티도 반환합니다."
+        },
+        "limit": {
+          "name": "최대 개수",
+          "description": "반환할 엔티티의 최대 개수입니다(1-200)."
+        }
+      }
+    },
+    "suggest_entities": {
+      "name": "엔티티 제안",
+      "description": "같은 영역의 실제 엔티티를 조합하는 가상 엔티티를 제안합니다. 관리자 권한이 필요합니다.",
+      "fields": {
+        "config_entry_id": {
+          "name": "구성 항목 ID",
+          "description": "선택 사항인 Virtual Layer 구성 항목 ID입니다."
+        },
+        "area": {
+          "name": "영역",
+          "description": "이 영역 이름 또는 ID에 대해서만 제안합니다."
+        },
+        "limit": {
+          "name": "최대 개수",
+          "description": "반환할 제안의 최대 개수입니다(1-50)."
+        }
+      }
     }
   },
   "exceptions": {
+    "ambiguous_entity": {
+      "message": "일치하는 엔티티가 여러 개입니다. config_entry_id와 고정 entity_key를 지정하세요."
+    },
+    "config_entry_ambiguous": {
+      "message": "Virtual Layer 구성 항목이 여러 개입니다. config_entry_id 또는 기존 기기 이름을 지정하세요."
+    },
+    "payload_too_large": {
+      "message": "옵션 데이터가 너무 큽니다."
+    },
+    "configuration_failed": {
+      "message": "엔티티 구성을 저장하지 못했습니다. Home Assistant 로그를 확인하세요."
+    },
+    "alarm_source_unavailable": {
+      "message": "이 명령을 실행할 수 있는 원본 경보 패널이 없습니다."
+    },
     "config_entry_not_found": {
       "message": "편집 가능한 Virtual Layer 설정 항목을 찾을 수 없습니다."
     },
@@ -5014,6 +5121,12 @@
     },
     "frigate_mode_timeout": {
       "message": "Frigate 스위치 상태가 10초 안에 확인되지 않아 모드 변경을 중단했습니다. Frigate 스위치 상태를 확인한 뒤 다시 시도하세요."
+    },
+    "invalid_alarm_code": {
+      "message": "경보 코드가 올바르지 않습니다."
+    },
+    "alarm_code_locked": {
+      "message": "잘못된 경보 코드 입력이 너무 많습니다. 30초 후 다시 시도하세요."
     }
   },
   "entity": {

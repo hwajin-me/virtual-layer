@@ -222,7 +222,7 @@ async def test_light_group_retries_only_mismatched_members_and_discards_old_targ
         assert calls == [("light.slow", "turn_on", 150)]
         update.assert_not_awaited()  # Synthetic/push sources have no read-back API.
         assert entity.extra_state_attributes["command_target"]["brightness"] == 150
-        assert not entity.is_on  # One member still reports off.
+        assert entity.is_on  # OR power: one responding member is lit.
 
         await entity.async_turn_off()
         calls.clear()
@@ -381,6 +381,33 @@ async def test_alarm_custom_bypass_skips_an_unsupported_alarmo_source(hass):
 
     assert calls == []
     assert entity._attr_state == "armed_custom_bypass"
+
+
+@pytest.mark.parametrize("offline", ["unavailable", "unknown"])
+async def test_alarm_refuses_to_publish_state_when_every_source_is_offline(hass, offline):
+    """An offline real panel must not leave the virtual panel showing armed."""
+    source = "alarm_control_panel.real_panel"
+    hass.states.async_set(source, offline, {"supported_features": 3})
+    entity = VirtualAlarmControlPanel(
+        ALARM_CONTROL_PANEL_SCHEMA(
+            _base(
+                "alarm_control_panel.virtual_alarm",
+                "disarmed",
+                code_arm_required=False,
+                source_entities=[source],
+            )
+        ),
+        False,
+    )
+    entity.hass = hass
+    entity._create_state(entity._config)
+    entity.async_write_ha_state = Mock()
+    from homeassistant.exceptions import HomeAssistantError
+
+    with pytest.raises(HomeAssistantError):
+        await entity.async_alarm_arm_away()
+    assert entity._attr_state == "disarmed"
+    assert entity.alarm_state == "disarmed"
 
 
 def test_command_contracts_match_wrapped_platform_methods():
@@ -797,7 +824,8 @@ async def test_numeric_commands_snap_mismatched_values_to_advertised_steps():
     assert climate.target_temperature == 15
     assert climate.target_humidity == 60
     assert humidifier.target_humidity == 50
-    assert media.volume_level == 0.4
+    # volume_set is absolute in HA; only volume_up/down follow volume_step.
+    assert media.volume_level == 0.31
     assert heater.target_temperature == 45
 
 

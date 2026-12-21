@@ -24,6 +24,7 @@ from homeassistant.components.light import (
     ATTR_RGB_COLOR,
     ATTR_RGBW_COLOR,
     ATTR_RGBWW_COLOR,
+    ATTR_TRANSITION,
     ATTR_XY_COLOR,
     ColorMode,
     LightEntity,
@@ -188,6 +189,70 @@ def _kelvin_command(value, minimum, maximum):
     if not math.isfinite(kelvin) or kelvin <= 0:
         raise ValueError("color_temp_kelvin must be a positive number")
     return max(minimum, min(maximum, round(kelvin)))
+
+
+_COLOR_MODE_PRIORITY = (
+    ColorMode.COLOR_TEMP,
+    ColorMode.HS,
+    ColorMode.XY,
+    ColorMode.RGB,
+    ColorMode.RGBW,
+    ColorMode.RGBWW,
+    ColorMode.WHITE,
+    ColorMode.BRIGHTNESS,
+    ColorMode.ONOFF,
+)
+_MAX_TRANSITION_SECONDS = 3600.0
+
+
+_FEEDBACK_XY_TOLERANCE = 0.02
+
+
+def _color_to_xy(name: str, value) -> tuple[float, float] | None:
+    """Project a reported/requested colour into CIE xy for tolerant matching."""
+    try:
+        if name == "xy_color":
+            x, y = (float(channel) for channel in value)
+        elif name == "hs_color":
+            x, y = color_util.color_hs_to_xy(*(float(channel) for channel in value))
+        elif name == "rgb_color":
+            if not any(value):
+                return None
+            x, y = color_util.color_RGB_to_xy(*(int(channel) for channel in value))
+        elif name == "rgbw_color":
+            rgb = color_util.color_rgbw_to_rgb(*(int(channel) for channel in value))
+            if not any(rgb):
+                return None
+            x, y = color_util.color_RGB_to_xy(*rgb)
+        else:
+            return None
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return x, y
+
+
+def _preferred_color_mode(supported) -> ColorMode:
+    """Pick a deterministic fallback mode (set iteration order is not)."""
+    return next(
+        (mode for mode in _COLOR_MODE_PRIORITY if mode in supported),
+        ColorMode.ONOFF,
+    )
+
+
+def _transition_seconds(data) -> float:
+    """Return a bounded, finite transition length from service data."""
+    value = data.get(ATTR_TRANSITION) if isinstance(data, dict) else None
+    if value is None or isinstance(value, bool):
+        return 0.0
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if not math.isfinite(seconds) or seconds <= 0:
+        return 0.0
+    return min(seconds, _MAX_TRANSITION_SECONDS)
 
 
 def _as_brightness(value, fallback=None) -> int | None:
@@ -491,7 +556,7 @@ class VirtualLight(VirtualEntity, LightEntity):
         self._attr_color_mode = (
             restored_color_mode
             if restored_color_mode in self._attr_supported_color_modes
-            else next(iter(self._attr_supported_color_modes), ColorMode.ONOFF)
+            else _preferred_color_mode(self._attr_supported_color_modes)
         )
         if self._attr_color_mode == ColorMode.BRIGHTNESS:
             self._attr_brightness = _as_brightness(
@@ -557,14 +622,18 @@ class VirtualLight(VirtualEntity, LightEntity):
         if extra is not None:
             # Inactive colour values are intentionally absent from HA state,
             # but remain part of the light's private restart snapshot.
-            self._attr_hs_color = _as_hs_color(attributes.get(ATTR_HS_COLOR))
+            # Keep the validated active-mode value (with its fallback) when
+            # the snapshot holds none for it.
+            self._attr_hs_color = _as_hs_color(
+                attributes.get(ATTR_HS_COLOR), self._attr_hs_color,
+            )
             self._attr_color_temp_kelvin = _as_color_temp_kelvin(
-                attributes.get(ATTR_COLOR_TEMP_KELVIN), None,
+                attributes.get(ATTR_COLOR_TEMP_KELVIN), self._attr_color_temp_kelvin,
             )
             for attribute_name, state_name, length, maximum in color_specs.values():
                 setattr(self, attribute_name, _as_color_tuple(
                     attributes.get(state_name), length, maximum,
-                ))
+                ) or getattr(self, attribute_name, None))
         if self._attr_effect_list:
             effect = attributes.get(ATTR_EFFECT, config.get(CONF_INITIAL_EFFECT))
             self._attr_effect = (
@@ -880,13 +949,16 @@ class VirtualLight(VirtualEntity, LightEntity):
         self._command_sources = {
             source: {"status": "queued", "attempts": 0} for source in sources
         }
-        self._command_deadline = self.hass.loop.time() + self._command_timeout
+        # A long transition legitimately delays feedback; extend the bound
+        # so a 40 s fade is not reported as timed_out at the 30 s default.
+        timeout = self._command_timeout + _transition_seconds(data)
+        self._command_deadline = self.hass.loop.time() + timeout
         @callback
         def expire(_now):
             self._expire_command(revision)
 
         self._command_deadline_cancel = async_call_later(
-            self.hass, self._command_timeout, expire
+            self.hass, timeout, expire
         )
         self._group_authoritative = bool(
             optimistic and self._command_state_mode == "bounded_optimistic"
@@ -1204,6 +1276,7 @@ class VirtualLight(VirtualEntity, LightEntity):
                 if not isinstance(actual, (list, tuple)) or len(actual) != len(data[name]):
                     return False
                 tolerance = 0.005 if name == "xy_color" else 2
+                exact = True
                 for index, (a, b) in enumerate(zip(actual, data[name])):
                     if isinstance(a, bool) or not isinstance(a, (int, float)) or not math.isfinite(a):
                         return False
@@ -1211,7 +1284,19 @@ class VirtualLight(VirtualEntity, LightEntity):
                     if name == "hs_color" and index == 0:
                         distance = abs((a - b + 180) % 360 - 180)
                     if distance > tolerance:
-                        return False
+                        exact = False
+                        break
+                if exact:
+                    continue
+                # Bulbs clamp requests to their gamut and quantize hue and
+                # saturation, so a reached colour can miss the per-channel
+                # bound forever and trigger pointless retransmissions.
+                # Accept it when it is perceptually equal in CIE xy.
+                actual_xy = _color_to_xy(name, actual)
+                target_xy = _color_to_xy(name, data[name])
+                if (actual_xy is None or target_xy is None
+                        or math.dist(actual_xy, target_xy) > _FEEDBACK_XY_TOLERANCE):
+                    return False
         return True
 
     def _schedule_group_refresh(self, revision, retries):
@@ -1320,7 +1405,9 @@ class VirtualLight(VirtualEntity, LightEntity):
         if not known or self._group_authoritative:
             return
         if not self._value_template and not ({"state", "is_on"} & self._native_templates.keys()):
-            self._attr_is_on = all(state.state == "on" for state in known)
+            # Combined light power is OR (AGENTS.md): one lit bulb keeps the
+            # group on; unknown/unavailable members were already ignored.
+            self._attr_is_on = any(state.state == "on" for state in known)
         active = [state for state in known if state.state == "on"]
         if not active:
             return
@@ -1556,22 +1643,8 @@ class VirtualLight(VirtualEntity, LightEntity):
                 self._attr_min_color_temp_kelvin,
             )
         if self._attr_color_mode not in self._attr_supported_color_modes:
-            self._attr_color_mode = next(
-                (
-                    mode
-                    for mode in (
-                        ColorMode.COLOR_TEMP,
-                        ColorMode.HS,
-                        ColorMode.XY,
-                        ColorMode.RGB,
-                        ColorMode.RGBW,
-                        ColorMode.RGBWW,
-                        ColorMode.BRIGHTNESS,
-                        ColorMode.ONOFF,
-                    )
-                    if mode in self._attr_supported_color_modes
-                ),
-                ColorMode.ONOFF,
+            self._attr_color_mode = _preferred_color_mode(
+                self._attr_supported_color_modes
             )
         if self._attr_brightness is not None:
             self._attr_brightness = _as_brightness(self._attr_brightness)

@@ -159,18 +159,42 @@ remain the physical boiler's responsibility. `boiler_control_status` and its
 history attributes expose the controller state.
 
 For hydronic floor heating, enable **Floor heating compensation** separately
-(off by default). It projects room temperature using a five-minute minimum,
-least-squares trend and the slab lag (default 90 minutes), requests minimum
+(off by default). It projects room temperature from a smoothed five-minute
+minimum least-squares trend: after heating stops the slab keeps warming the
+room at a rate that decays over the slab lag (default 90 minutes), so the
+expected further rise is `trend × lag ÷ 2`, capped at 1.5 °C. It requests minimum
 water temperature near the room target, and applies minimum on/off intervals.
 It retains heat mode unless cycle mode writes are explicitly enabled, and
-respects manual off on the virtual climate. Overshoot learning and cycle
-timestamps use restore data; the displayed projection is rounded to 0.1°C.
+respects manual off on the virtual climate. Cycle learning corrects both
+overshoot (stop earlier) and undershoot (run longer) within −1…+2 °C; learning
+and cycle timestamps use restore data; the displayed projection is rounded to 0.1°C.
 An optional outdoor sensor supplies the weather curve (`water_at_0c -
 weather_slope * outdoor_temperature`); formulas also receive
 `projected_room_temperature`, `outdoor_temperature` and
 `weather_water_temperature`. Room aggregation supports average, coldest and
 weighted sensor readings; zero total weight pauses writes. Upward changes
 also follow the configured water ramp, within the existing write limits.
+
+## Room-sensor setpoint compensation (air conditioners, heat pumps)
+
+An air conditioner regulates on its own thermometer, usually in warm air near
+the ceiling, so the room rarely reaches the requested temperature. Select one
+climate source and room temperature sensors, then enable **Room-sensor
+setpoint compensation** (off by default). The virtual climate keeps your room
+target and writes `target + bias − integral` to the unit:
+
+- `bias`: smoothed difference between the unit's reading and the room;
+- `integral`: slowly removes a lasting room error (gain per °C·hour), with
+  anti-windup inside the maximum correction (default ±3 °C) and a deadband.
+
+Setpoints follow the unit's step and limits. Your own target changes are sent
+immediately; automatic corrections are rate-limited (default 5 minutes).
+Off/fan-only pauses, cool↔heat switches and target changes of 1 °C or more
+reset the learned correction. A setpoint changed on the unit's remote or app is
+adopted as a new room target instead of being overwritten. Live state is shown
+in `compensation_status`, `compensation_offset` and `compensation_setpoint`
+(the latter two are excluded from Recorder). It cannot be combined with
+dynamic boiler feedback.
 
 ## Features
 
@@ -1737,6 +1761,22 @@ LLM agents (Assist, MCP), scripts, and automations:
   `helper_policy` (`automatic`, `keep_current`, `force_helper`).
 - `virtual_layer.delete_entity`: remove by `entity_id` or `entity_key`, also
   for damaged legacy records.
+- `virtual_layer.discover_sources` (response only): real entities with area,
+  device and a capability summary (modes, ranges, colour modes, units), filtered
+  by `domains`, `area`, `device_class` or `search`. Arbitrary attributes are
+  never returned, so tokens and URLs do not reach the agent.
+- `virtual_layer.suggest_entities` (response only): proposals that combine real
+  entities sharing an area (light groups, average temperature/humidity, motion
+  and safety groups, room-compensated climate, a person's trackers), excluding
+  combinations that already exist.
+- `dry_run: true` on create/update returns the entity that would be saved,
+  with credentials redacted, without saving it.
+
+Virtual Layer also registers a Home Assistant **LLM API** named "Virtual
+Layer". Select it in a conversation agent (OpenAI, Anthropic, Ollama, …) to let
+Assist discover, propose, preview and create virtual entities from your real
+ones. Every LLM tool requires an authenticated administrator; services called
+by automations without a user are trusted like other admin services.
 
 ```yaml
 action: virtual_layer.create_entity

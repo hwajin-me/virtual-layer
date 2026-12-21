@@ -8,6 +8,7 @@ domain but the virtual layer does not need a rich service API yet.
 """
 
 import asyncio
+import hashlib
 import logging
 import math
 import re
@@ -484,13 +485,27 @@ def _string_list(value, default=()) -> list[str]:
     return [str(item).strip() for item in value if str(item).strip()]
 
 
+_TEMPLATE_LIST_MAX_ITEMS = 512
+_TEMPLATE_LIST_ITEM_MAX_LENGTH = 255
+
+
 def _template_string_list(value, name: str) -> list[str]:
     """Validate and normalize a list rendered by a native template."""
     if not isinstance(value, (list, tuple, set)):
         raise TypeError(f"{name} must render a list")
-    result = [str(item).strip() for item in value if str(item).strip()]
-    if len(set(result)) != len(result):
-        raise ValueError(f"{name} contains duplicate values")
+    # Source integrations sometimes publish duplicated inputs/apps (two
+    # "HDMI" entries).  Rejecting the whole list would keep a stale one, so
+    # keep the first occurrence and bound hostile list/item sizes.
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        text = str(item).strip()[:_TEMPLATE_LIST_ITEM_MAX_LENGTH]
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(text)
+        if len(result) >= _TEMPLATE_LIST_MAX_ITEMS:
+            break
     return result
 
 
@@ -1168,7 +1183,14 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
         self._configured_supported_features = None
         self._known_choice_lists = set()
         self._attr_source_list = _string_list(config.get("source_list"))
-        self._attr_source = config.get("source")
+        source = config.get("source")
+        source = str(source).strip() if _has_value(source) else None
+        self._attr_source = (
+            source
+            if source is None or not self._attr_source_list
+            or source in self._attr_source_list
+            else None
+        )
         self._attr_sound_mode_list = _string_list(config.get("sound_mode_list"))
         sound_mode = config.get("sound_mode")
         self._attr_sound_mode = (
@@ -1277,15 +1299,34 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
         sources = self._media_image_sources()
         if not sources:
             return None
-        entity_id, _source, state = sources[0]
-        return f"{entity_id}:{state.last_updated.isoformat()}"
+        entity_id, source, state = sources[0]
+        # Do not key artwork on last_updated: every volume/position/attribute
+        # change would rotate entity_picture, adding a recorder attributes row
+        # and an artwork refetch.  Follow the media identity instead.
+        try:
+            source_hash = source.media_image_hash
+        except Exception:  # noqa: BLE001 - foreign entity property
+            source_hash = None
+        identity = (
+            source_hash
+            or state.attributes.get("media_content_id")
+            or state.attributes.get("media_image_url")
+            or state.attributes.get("media_title")
+        )
+        if not identity:
+            return None
+        return hashlib.sha256(f"{entity_id}\0{identity}".encode()).hexdigest()[:16]
 
     async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
         """Serve artwork from a source player without exposing its tokenized URL."""
         if self.media_image_url is not None:
             return await super().async_get_media_image()
-        for _entity_id, source, _state in self._media_image_sources():
-            image, content_type = await source.async_get_media_image()
+        for entity_id, source, _state in self._media_image_sources():
+            try:
+                image, content_type = await source.async_get_media_image()
+            except Exception as err:  # noqa: BLE001 - try the next source
+                _LOGGER.debug("Artwork from %s unavailable: %s", entity_id, err)
+                continue
             if image is not None:
                 return image, content_type
         return None, None
@@ -1300,8 +1341,14 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
             self._attr_volume_level,
         )
         restored_source = state.attributes.get("source")
-        if restored_source in self._attr_source_list:
-            self._attr_source = restored_source
+        if _has_value(restored_source):
+            restored_source = str(restored_source).strip()
+            if restored_source in self._attr_source_list or (
+                not self._attr_source_list
+                and "source_list" not in self._config
+                and "source_list" not in self._known_choice_lists
+            ):
+                self._attr_source = restored_source
         self._attr_is_volume_muted = _safe_bool(
             state.attributes.get("is_volume_muted", self._attr_is_volume_muted),
             self._attr_is_volume_muted,
@@ -1325,6 +1372,8 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
                 )
             except ValueError:
                 self._attr_repeat = None
+        # Restored shuffle/repeat values advertise SHUFFLE_SET/REPEAT_SET.
+        self._refresh_supported_features()
 
     def set_state(self, value) -> None:
         state = self._parse_media_state(value)
@@ -1363,28 +1412,25 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         if isinstance(volume, bool) or not 0 <= volume <= 1:
             raise ValueError("Media player volume must be between 0 and 1")
-        self._attr_volume_level = nearest_step_value(
-            float(volume),
-            0,
-            1,
-            self.volume_step,
-        )
+        # volume_set is absolute (HA contract): the source receives the exact
+        # level, so publish it rather than snapping to volume_step.
+        self._attr_volume_level = round(float(volume), 6)
         self.async_write_ha_state()
 
     async def async_volume_up(self) -> None:
         """Raise volume by the advertised step without a nested proxy call."""
-        self._attr_volume_level = min(
+        self._attr_volume_level = round(min(
             1.0,
             (self._attr_volume_level or 0.0) + (self.volume_step or 0.05),
-        )
+        ), 6)
         self.async_write_ha_state()
 
     async def async_volume_down(self) -> None:
         """Lower volume by the advertised step without a nested proxy call."""
-        self._attr_volume_level = max(
+        self._attr_volume_level = round(max(
             0.0,
             (self._attr_volume_level or 0.0) - (self.volume_step or 0.05),
-        )
+        ), 6)
         self.async_write_ha_state()
 
     async def async_mute_volume(self, mute: bool) -> None:
@@ -1392,14 +1438,14 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
         self.async_write_ha_state()
 
     async def async_select_source(self, source: str) -> None:
-        if source not in self._attr_source_list:
+        if not self._choice_allowed(source, self._attr_source_list):
             raise ValueError(f"Invalid media source: {source}")
         self._attr_source = source
         self.async_write_ha_state()
 
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         sound_modes = getattr(self, "_attr_sound_mode_list", None) or []
-        if sound_mode not in sound_modes:
+        if not self._choice_allowed(sound_mode, sound_modes):
             raise ValueError(f"Invalid media sound mode: {sound_mode}")
         self._attr_sound_mode = sound_mode
         self.async_write_ha_state()
@@ -1418,6 +1464,17 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
         self._attr_repeat = repeat
         self.async_write_ha_state()
 
+    @staticmethod
+    def _choice_allowed(value, values) -> bool:
+        """Accept any non-empty choice while the (templated) list is empty.
+
+        A TV commonly publishes no source_list while off; the advertised
+        select_source action must still be able to forward the request.
+        """
+        if values:
+            return value in values
+        return isinstance(value, str) and bool(value.strip())
+
     def _validate_command_action(self, command, args, kwargs) -> None:
         choices = {
             "select_source": ("source", self._attr_source_list),
@@ -1426,7 +1483,7 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
         if command in choices:
             name, values = choices[command]
             value = args[0] if args else kwargs.get(name)
-            if value not in values:
+            if not self._choice_allowed(value, values):
                 raise ValueError(f"Invalid media {name}: {value}")
         elif command == "set_volume_level":
             value = args[0] if args else kwargs.get("volume")
@@ -1459,15 +1516,14 @@ class VirtualMediaPlayer(_NativeGenericMixin, VirtualEntity, MediaPlayerEntity):
             value = str(value).strip() if value is not None and (
                 _has_value(value) or str(value).strip() in self._attr_source_list
             ) else None
-            if value is not None and self._attr_source_list and value not in self._attr_source_list:
-                raise ValueError(f"Invalid media source: {value}")
+            # The real TV may switch to an input/app missing from the list.
+            # Publish the actual selection rather than raising (which kept
+            # the stale previous source and logged on every update).
         elif name == "sound_mode":
             sound_modes = getattr(self, "_attr_sound_mode_list", None) or []
             value = str(value).strip() if value is not None and (
                 _has_value(value) or str(value).strip() in sound_modes
             ) else None
-            if value is not None and sound_modes and value not in sound_modes:
-                raise ValueError(f"Invalid media sound mode: {value}")
         elif name == "repeat":
             if value is not None and value != "":
                 try:

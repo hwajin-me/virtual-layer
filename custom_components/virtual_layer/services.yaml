@@ -277,6 +277,11 @@ create_entity:
       description: "Mapping of entity form fields: icon, value_template, native_value_templates and other controls. Omitted update fields are preserved."
       selector:
         object:
+    dry_run:
+      name: Dry run
+      description: "Validate and return the entity that would be saved, without saving it."
+      selector:
+        boolean:
 
 update_entity:
   name: Update entity
@@ -317,6 +322,11 @@ update_entity:
             - automatic
             - keep_current
             - force_helper
+    dry_run:
+      name: Dry run
+      description: "Validate and return the entity that would be saved, without saving it."
+      selector:
+        boolean:
 
 delete_entity:
   name: Delete entity
@@ -347,3 +357,65 @@ list_entities:
       description: "Optional Virtual Layer config entry ID."
       selector:
         text:
+
+discover_sources:
+  name: Discover sources
+  description: Return real entities with area, device and capabilities so an AI can choose sources. Requires administrator access.
+  fields:
+    domains:
+      name: Domains
+      description: "Only these entity domains, for example light or sensor."
+      selector:
+        text:
+          multiple: true
+    area:
+      name: Area
+      description: "Area name or ID."
+      selector:
+        text:
+    device_class:
+      name: Device class
+      description: "Only entities with this device class."
+      selector:
+        text:
+    search:
+      name: Search
+      description: "Text matched against entity ID, name, device and area."
+      selector:
+        text:
+    include_virtual:
+      name: Include virtual entities
+      description: "Also return entities created by Virtual Layer."
+      selector:
+        boolean:
+    limit:
+      name: Limit
+      description: "Maximum number of entities to return (1-200)."
+      selector:
+        number:
+          min: 1
+          max: 200
+          mode: box
+
+suggest_entities:
+  name: Suggest entities
+  description: Propose virtual entities that combine real entities sharing an area. Requires administrator access.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: "Optional Virtual Layer config entry ID."
+      selector:
+        text:
+    area:
+      name: Area
+      description: "Only propose for this area name or ID."
+      selector:
+        text:
+    limit:
+      name: Limit
+      description: "Maximum number of proposals to return (1-50)."
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box

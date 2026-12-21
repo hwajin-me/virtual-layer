@@ -39,7 +39,10 @@ from homeassistant.util import dt as dt_util
 from voluptuous_serialize import convert
 
 from custom_components.virtual_layer import boiler_control as bc
+from custom_components.virtual_layer import setpoint_compensation as sc
+from custom_components.virtual_layer.const import CONF_ALARM_CODE
 from custom_components.virtual_layer.config_flow import (
+    InvalidDomainOptions,
     InvalidFieldValue,
     CLIMATE_NATIVE_TEMPLATE_PROPERTIES,
     DEFAULT_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE,
@@ -4765,6 +4768,7 @@ def test_climate_entity_form_exposes_temperature_step_and_jinja_native_controls(
         "boiler_dynamic_control",
         "boiler_dynamic_template",
         *bc.FLOOR_DEFAULTS,
+        *sc.OPTION_KEYS,
     }
     assert isinstance(
         domain_validators[CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID],
@@ -9483,3 +9487,38 @@ def test_matter_fan_helper_keeps_a_stale_source_percentage_off(hass):
 
     assert entity.is_on is False
     assert entity.percentage == 0
+
+
+@pytest.mark.parametrize(
+    ("submitted", "stored"),
+    [(" 1234 ", "1234"), ("", None), (None, None)],
+)
+def test_alarm_code_is_saved_reopened_and_cleared(submitted, stored):
+    _device, entity = _build_entity_config(
+        _entity_input(
+            {
+                CONF_PLATFORM: "alarm_control_panel",
+                ATTR_ENTITY_ID: "alarm_control_panel.house",
+                CONF_INITIAL_VALUE: "disarmed",
+                CONF_DOMAIN_SETTINGS: {CONF_ALARM_CODE: submitted},
+            }
+        )
+    )
+    assert entity.get(CONF_ALARM_CODE) == stored
+    defaults = _entity_form_defaults("House", entity)
+    assert defaults.get(CONF_ALARM_CODE) == stored
+
+
+@pytest.mark.parametrize("bad", ["9" * 65, True, ["1234"]])
+def test_alarm_code_rejects_invalid_values(bad):
+    with pytest.raises(InvalidDomainOptions):
+        _build_entity_config(
+            _entity_input(
+                {
+                    CONF_PLATFORM: "alarm_control_panel",
+                    ATTR_ENTITY_ID: "alarm_control_panel.house",
+                    CONF_INITIAL_VALUE: "disarmed",
+                    CONF_DOMAIN_SETTINGS: {CONF_ALARM_CODE: bad},
+                }
+            )
+        )

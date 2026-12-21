@@ -103,6 +103,10 @@ CONF_ONVIF_PATROL_TILT_MAX = "onvif_patrol_tilt_max"
 CONF_FRIGATE_RECORDING_SWITCH = "frigate_recording_switch"
 CONF_FRIGATE_MODE_SELECT = "frigate_mode_select"
 CONF_FRIGATE_MQTT_RECORDINGS_TOPIC = "frigate_mqtt_recordings_topic"
+# Optional local alarm code. Persisted only in config-entry options, never
+# published as an attribute, diagnostic or template variable.
+CONF_ALARM_CODE = "alarm_code"
+ALARM_CODE_MAX_LENGTH = 64
 CAMERA_PATROL_FORM_FIELDS = (
     CONF_FRIGATE_MODE_SELECT,
     "patrol_auto_cycle", "patrol_on_seconds", "patrol_off_seconds",

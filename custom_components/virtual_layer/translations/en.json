@@ -461,7 +461,13 @@
               "weather_slope": "Weather curve slope",
               "water_ramp_c_per_min": "Water rise limit (°C/min)",
               "room_aggregation": "Room aggregation",
-              "room_weights": "Room sensor weights"
+              "room_weights": "Room sensor weights",
+              "alarm_code": "Local alarm code",
+              "setpoint_compensation_enabled": "Room-sensor setpoint compensation",
+              "compensation_max_offset": "Maximum setpoint correction (°C)",
+              "compensation_deadband": "Room error deadband (°C)",
+              "compensation_integral_gain": "Learning rate (°C per °C·h)",
+              "compensation_min_interval_minutes": "Minimum minutes between automatic writes"
             },
             "data_description": {
               "polygon_geojson_json": "Optional GeoJSON FeatureCollection containing named Polygon or MultiPolygon features. Used only by device_tracker entities.",
@@ -514,7 +520,7 @@
               "configure_air_quality_sources": "Keep the original sensor. Configure units, attributes, five boundaries, six grades and formulas for the combined measurement or each source. Unlike pollutants use the worst grade, never an average concentration.",
               "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu.",
               "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
-              "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+              "slab_lag_minutes": "Minutes the floor keeps warming the room after heating stops (0–180). The expected further rise is the current trend × this time ÷ 2, at most 1.5 °C.",
               "stop_margin": "Reduce water target this far below the room target (0–1°C).",
               "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
               "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
@@ -525,7 +531,13 @@
               "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
               "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
               "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
-              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
+              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes.",
+              "alarm_code": "Optional. When set, disarming (and arming when a code is required to arm) must enter this code. It is stored in the integration options and never shown in attributes. Leave empty to rely on the source panel's own code check.",
+              "setpoint_compensation_enabled": "For an air conditioner or heat pump: write a corrected setpoint to the unit so the selected room sensors, not the unit's own thermometer, reach the target. Needs one climate source and room sensors; cannot be combined with dynamic boiler control.",
+              "compensation_max_offset": "Largest difference between your target and the setpoint sent to the unit (0.5–6).",
+              "compensation_deadband": "Room errors within this band do not change the learned correction (0–2).",
+              "compensation_integral_gain": "How quickly a lasting room error adjusts the correction; 0 uses only the unit/room sensor difference (0–3).",
+              "compensation_min_interval_minutes": "Rate limit for corrections; your own target changes are sent immediately (1–60)."
             }
           },
           "native_value_templates": {
@@ -1062,7 +1074,7 @@
           "boiler_dynamic_control": "Opt-in periodic feedback for one boiler climate source only; boiler + air-conditioner composite sources are not supported. Select room sensors on the next screen and use Celsius virtual units. Boiler current_temperature must measure water. This mode owns temperature writes; power/mode actions remain unchanged.",
           "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system.",
           "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
-          "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+          "slab_lag_minutes": "Minutes the floor keeps warming the room after heating stops (0–180). The expected further rise is the current trend × this time ÷ 2, at most 1.5 °C.",
           "stop_margin": "Reduce water target this far below the room target (0–1°C).",
           "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
           "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
@@ -2167,7 +2179,13 @@
               "weather_slope": "Weather curve slope",
               "water_ramp_c_per_min": "Water rise limit (°C/min)",
               "room_aggregation": "Room aggregation",
-              "room_weights": "Room sensor weights"
+              "room_weights": "Room sensor weights",
+              "alarm_code": "Local alarm code",
+              "setpoint_compensation_enabled": "Room-sensor setpoint compensation",
+              "compensation_max_offset": "Maximum setpoint correction (°C)",
+              "compensation_deadband": "Room error deadband (°C)",
+              "compensation_integral_gain": "Learning rate (°C per °C·h)",
+              "compensation_min_interval_minutes": "Minimum minutes between automatic writes"
             },
             "data_description": {
               "polygon_geojson_json": "Optional GeoJSON FeatureCollection containing named Polygon or MultiPolygon features. Used only by device_tracker entities.",
@@ -2220,7 +2238,7 @@
               "configure_air_quality_sources": "Keep the original sensor. Configure units, attributes, five boundaries, six grades and formulas for the combined measurement or each source. Unlike pollutants use the worst grade, never an average concentration.",
               "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu.",
               "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
-              "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+              "slab_lag_minutes": "Minutes the floor keeps warming the room after heating stops (0–180). The expected further rise is the current trend × this time ÷ 2, at most 1.5 °C.",
               "stop_margin": "Reduce water target this far below the room target (0–1°C).",
               "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
               "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
@@ -2231,7 +2249,13 @@
               "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
               "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
               "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
-              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
+              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes.",
+              "alarm_code": "Optional. When set, disarming (and arming when a code is required to arm) must enter this code. It is stored in the integration options and never shown in attributes. Leave empty to rely on the source panel's own code check.",
+              "setpoint_compensation_enabled": "For an air conditioner or heat pump: write a corrected setpoint to the unit so the selected room sensors, not the unit's own thermometer, reach the target. Needs one climate source and room sensors; cannot be combined with dynamic boiler control.",
+              "compensation_max_offset": "Largest difference between your target and the setpoint sent to the unit (0.5–6).",
+              "compensation_deadband": "Room errors within this band do not change the learned correction (0–2).",
+              "compensation_integral_gain": "How quickly a lasting room error adjusts the correction; 0 uses only the unit/room sensor difference (0–3).",
+              "compensation_min_interval_minutes": "Rate limit for corrections; your own target changes are sent immediately (1–60)."
             }
           },
           "native_value_templates": {
@@ -2778,7 +2802,7 @@
           "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system.",
           "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature.",
           "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
-          "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+          "slab_lag_minutes": "Minutes the floor keeps warming the room after heating stops (0–180). The expected further rise is the current trend × this time ÷ 2, at most 1.5 °C.",
           "stop_margin": "Reduce water target this far below the room target (0–1°C).",
           "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
           "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
@@ -2822,7 +2846,7 @@
           "boiler_dynamic_template": "Default includes room error, warming rate and residual heat. Variables: temperature (room target), room_temperature (sensor mean), boiler_water_temperature, room_temperature_rate (°C/min), heating_elapsed_minutes, heat_accumulation (decaying °C·min), base_water_temperature. Returns Celsius. When enabled, evaluates every 60 seconds; writes at least 120 seconds apart, limited to 2°C per change and boiler limits. Missing inputs pause writes. Tune gains for your system.",
           "boiler_temperature_calibration_enabled": "Turn this off when the boiler accepts the same room target directly. The formula is retained for later use. Dynamic feedback then uses the room target as its base water temperature.",
           "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
-          "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+          "slab_lag_minutes": "Minutes the floor keeps warming the room after heating stops (0–180). The expected further rise is the current trend × this time ÷ 2, at most 1.5 °C.",
           "stop_margin": "Reduce water target this far below the room target (0–1°C).",
           "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
           "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
@@ -3057,7 +3081,13 @@
               "weather_slope": "Weather curve slope",
               "water_ramp_c_per_min": "Water rise limit (°C/min)",
               "room_aggregation": "Room aggregation",
-              "room_weights": "Room sensor weights"
+              "room_weights": "Room sensor weights",
+              "alarm_code": "Local alarm code",
+              "setpoint_compensation_enabled": "Room-sensor setpoint compensation",
+              "compensation_max_offset": "Maximum setpoint correction (°C)",
+              "compensation_deadband": "Room error deadband (°C)",
+              "compensation_integral_gain": "Learning rate (°C per °C·h)",
+              "compensation_min_interval_minutes": "Minimum minutes between automatic writes"
             },
             "data_description": {
               "polygon_geojson_json": "Optional GeoJSON FeatureCollection containing named Polygon or MultiPolygon features. Used only by device_tracker entities.",
@@ -3110,7 +3140,7 @@
               "configure_air_quality_sources": "Keep the original sensor. Configure units, attributes, five boundaries, six grades and formulas for the combined measurement or each source. Unlike pollutants use the worst grade, never an average concentration.",
               "polygon_catalog_ids": "Select one or more shared areas from GeoJson Device Group. Register or edit GeoJSON in that group’s Configure menu.",
               "floor_compensation_enabled": "Enable predictive slab control; dynamic boiler feedback must also be enabled.",
-              "slab_lag_minutes": "Projection horizon, 0–180 minutes.",
+              "slab_lag_minutes": "Minutes the floor keeps warming the room after heating stops (0–180). The expected further rise is the current trend × this time ÷ 2, at most 1.5 °C.",
               "stop_margin": "Reduce water target this far below the room target (0–1°C).",
               "min_on_minutes": "Minimum active cycle duration, 0–60 minutes.",
               "min_off_minutes": "Minimum interval before restarting, 0–60 minutes.",
@@ -3121,7 +3151,13 @@
               "weather_slope": "Water temperature reduction per outdoor degree, 0–2.",
               "water_ramp_c_per_min": "Maximum upward target ramp, 0.1–2°C/min.",
               "room_aggregation": "average, coldest, or weighted; unavailable sensors are excluded.",
-              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes."
+              "room_weights": "Map sensor entity IDs to weights 0–100; zero total pauses writes.",
+              "alarm_code": "Optional. When set, disarming (and arming when a code is required to arm) must enter this code. It is stored in the integration options and never shown in attributes. Leave empty to rely on the source panel's own code check.",
+              "setpoint_compensation_enabled": "For an air conditioner or heat pump: write a corrected setpoint to the unit so the selected room sensors, not the unit's own thermometer, reach the target. Needs one climate source and room sensors; cannot be combined with dynamic boiler control.",
+              "compensation_max_offset": "Largest difference between your target and the setpoint sent to the unit (0.5–6).",
+              "compensation_deadband": "Room errors within this band do not change the learned correction (0–2).",
+              "compensation_integral_gain": "How quickly a lasting room error adjusts the correction; 0 uses only the unit/room sensor difference (0–3).",
+              "compensation_min_interval_minutes": "Rate limit for corrections; your own target changes are sent immediately (1–60)."
             }
           },
           "native_value_templates": {
@@ -4743,6 +4779,10 @@
         "options": {
           "name": "Options",
           "description": "Mapping of entity form fields: icon, value_template, native_value_templates and other controls. Omitted update fields are preserved."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Validate and return the entity that would be saved, without saving it."
         }
       }
     },
@@ -4773,6 +4813,10 @@
         "helper_policy": {
           "name": "Helper policy",
           "description": "automatic preserves customized fields; keep_current preserves templates; force_helper regenerates helper fields."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Validate and return the entity that would be saved, without saving it."
         }
       }
     },
@@ -4985,9 +5029,72 @@
           "description": "Accuracy radius for GPS coordinates."
         }
       }
+    },
+    "discover_sources": {
+      "name": "Discover sources",
+      "description": "Return real entities with area, device and capabilities so an AI can choose sources. Requires administrator access.",
+      "fields": {
+        "domains": {
+          "name": "Domains",
+          "description": "Only these entity domains, for example light or sensor."
+        },
+        "area": {
+          "name": "Area",
+          "description": "Area name or ID."
+        },
+        "device_class": {
+          "name": "Device class",
+          "description": "Only entities with this device class."
+        },
+        "search": {
+          "name": "Search",
+          "description": "Text matched against entity ID, name, device and area."
+        },
+        "include_virtual": {
+          "name": "Include virtual entities",
+          "description": "Also return entities created by Virtual Layer."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of entities to return (1-200)."
+        }
+      }
+    },
+    "suggest_entities": {
+      "name": "Suggest entities",
+      "description": "Propose virtual entities that combine real entities sharing an area. Requires administrator access.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry ID",
+          "description": "Optional Virtual Layer config entry ID."
+        },
+        "area": {
+          "name": "Area",
+          "description": "Only propose for this area name or ID."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of proposals to return (1-50)."
+        }
+      }
     }
   },
   "exceptions": {
+    "ambiguous_entity": {
+      "message": "More than one entity matches. Pass config_entry_id and the stable entity_key."
+    },
+    "config_entry_ambiguous": {
+      "message": "Several Virtual Layer config entries exist. Pass config_entry_id or an existing Device name."
+    },
+    "payload_too_large": {
+      "message": "The options payload is too large."
+    },
+    "configuration_failed": {
+      "message": "The entity configuration could not be saved. See the Home Assistant log."
+    },
+    "alarm_source_unavailable": {
+      "message": "No source alarm panel is available to run this command."
+    },
     "config_entry_not_found": {
       "message": "No editable Virtual Layer config entry was found."
     },
@@ -5014,6 +5121,12 @@
     },
     "frigate_mode_timeout": {
       "message": "Frigate did not confirm the switch state within 10 seconds. The mode change was stopped. Check the Frigate switches and try again."
+    },
+    "invalid_alarm_code": {
+      "message": "The alarm code is incorrect."
+    },
+    "alarm_code_locked": {
+      "message": "Too many incorrect alarm codes. Try again in 30 seconds."
     }
   },
   "entity": {

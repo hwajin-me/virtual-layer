@@ -73,13 +73,22 @@ def test_invalid_explicit_clock_cannot_be_replaced_by_fresh_ha_timestamp(hass, b
     )
 
 
-@pytest.mark.parametrize("age,reason", [(1900, "stale"), (-10, "future_timestamp")])
+@pytest.mark.parametrize("age,reason", [(1900, "stale"), (-600, "future_timestamp")])
 def test_measurement_age_wins_over_battery_update(hass, age, reason):
     tracker = _helper_tracker(hass)
     report(hass, dt_util.utcnow() - timedelta(seconds=age), battery_level=100)
     tracker._update_location_from_sources()
     assert tracker.latitude is None
     assert tracker.extra_state_attributes["location_rejected_sources"][SOURCE] == reason
+
+
+def test_small_source_clock_skew_is_tolerated(hass):
+    """A phone clock 10 s fast must not be rejected on every report."""
+    tracker = _helper_tracker(hass)
+    report(hass, dt_util.utcnow() + timedelta(seconds=10))
+    tracker._update_location_from_sources()
+    assert tracker.latitude == 37.5
+    assert SOURCE not in tracker.extra_state_attributes["location_rejected_sources"]
 
 
 @pytest.mark.parametrize("polygon", [False, True])

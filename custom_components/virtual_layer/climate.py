@@ -46,6 +46,8 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from . import get_entity_configs
 from . import boiler_control as bc
+from . import setpoint_compensation as sc
+from .recorder_policy import RECORDER_EXCLUDED_ATTRIBUTES
 from .climate_options import migrate_legacy_climate_attributes
 from .const import *
 from .entity import VirtualEntity, nearest_step_value, number_float, virtual_schema
@@ -215,6 +217,10 @@ BASE_SCHEMA = virtual_schema(
             vol.Coerce(float), vol.Range(min=limits[0], max=limits[1]))
            for key, limits in bc.FLOOR_BOUNDS.items()},
         vol.Optional("floor_compensation_enabled", default=False): cv.boolean,
+        vol.Optional(sc.ENABLED, default=False): cv.boolean,
+        **{vol.Optional(key, default=sc.DEFAULTS[key]): vol.All(
+            vol.Coerce(float), vol.Range(min=limits[0], max=limits[1]))
+           for key, limits in sc.BOUNDS.items()},
         vol.Optional("cycle_mode_writes", default=False): cv.boolean,
         vol.Optional("outdoor_temperature_entity_id", default=""): cv.string,
         vol.Optional("room_aggregation", default="average"): vol.In(["average", "coldest", "weighted"]),
@@ -283,6 +289,16 @@ def normalize_domain_options(config):
 
 def validate_domain_options(config) -> None:
     """Validate mode relationships submitted through the config flow."""
+    if config.get(sc.ENABLED):
+        sources = config.get(CONF_SOURCE_ENTITIES, [])
+        if (
+            config.get(bc.ENABLED)
+            or len([source for source in sources if source.startswith("climate.")]) != 1
+            or not config.get(CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID)
+        ):
+            raise vol.Invalid(
+                "Setpoint compensation requires one climate source and room sensors"
+            )
     if config.get(bc.ENABLED):
         sources = config.get(CONF_SOURCE_ENTITIES, [])
         if (
@@ -475,6 +491,11 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
     # entity's own platform, so source integration translations are otherwise
     # not considered after a climate entity is mirrored.
     _attr_translation_key = "virtual"
+    # The compensation offset/setpoint change with every room reading; they are
+    # live diagnostics, not history worth a Recorder attributes row each time.
+    _unrecorded_attributes = RECORDER_EXCLUDED_ATTRIBUTES | frozenset({
+        "compensation_offset", "compensation_setpoint",
+    })
 
     def __init__(self, config, old_style: bool):
         super().__init__(config, PLATFORM_DOMAIN, old_style)
@@ -497,6 +518,22 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
         self._boiler_room_sources = ()
         if self._boiler_dynamic:
             for name in (CONF_TARGET_TEMPERATURE, "temperature", CONF_TARGET_TEMPERATURE_HIGH, CONF_TARGET_TEMPERATURE_LOW):
+                self._native_templates.pop(name, None)
+        self._compensation_options = sc.options(config)
+        self._compensation = bool(
+            self._compensation_options[sc.ENABLED]
+            and not self._boiler_dynamic
+            and config.get(CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID)
+        )
+        self._compensator = sc.SetpointCompensator()
+        self._compensation_status = "waiting_for_room_target"
+        self._compensation_offset = None
+        self._compensation_setpoint = None
+        self._compensation_lock = asyncio.Lock()
+        if self._compensation:
+            # The virtual target is the user's room target; the unit receives
+            # a corrected setpoint, which must not be mirrored back here.
+            for name in (CONF_TARGET_TEMPERATURE, "temperature"):
                 self._native_templates.pop(name, None)
 
         self._attr_hvac_modes = config.get(CONF_HVAC_MODES)
@@ -663,7 +700,16 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
         if self._boiler_dynamic and self._persistent:
             if extra := await self.async_get_last_extra_data():
                 self._boiler_restored_history = extra.as_dict()
+        if self._compensation and self._persistent:
+            if extra := await self.async_get_last_extra_data():
+                self._compensator.restore(extra.as_dict().get("setpoint_compensation"))
         await super().async_added_to_hass()
+        if self._compensation:
+            self._refresh_remove_listeners.append(
+                async_track_time_interval(
+                    self.hass, self._async_compensation_tick, timedelta(seconds=sc.INTERVAL)
+                )
+            )
         if self._boiler_dynamic:
             self._refresh_remove_listeners.append(
                 async_track_time_interval(
@@ -678,6 +724,23 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
         await super().async_will_remove_from_hass()
 
     async def _async_run_command_action(self, command, method, args, kwargs):
+        if (
+            self._compensation
+            and command == "set_temperature"
+            and ATTR_TEMPERATURE in kwargs
+        ):
+            target = self._validate_temperature(kwargs[ATTR_TEMPERATURE])
+            if ATTR_HVAC_MODE in kwargs:
+                if _as_hvac_mode(kwargs[ATTR_HVAC_MODE]) not in self.hvac_modes:
+                    raise ValueError("Unsupported HVAC mode")
+                await self.async_set_hvac_mode(kwargs[ATTR_HVAC_MODE])
+            # Write the corrected setpoint first; a failure leaves the
+            # virtual target unchanged, like any failed command action.
+            async with self._compensation_lock:
+                await self._async_compensation_update(
+                    dt_util.utcnow().timestamp(), target=target, forced=True,
+                )
+            return True
         if self._boiler_dynamic and command == "set_temperature":
             if any(
                 key in kwargs
@@ -696,6 +759,126 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
             # request through the old one-shot calibration as well.
             return True
         return await super()._async_run_command_action(command, method, args, kwargs)
+
+    def _room_temperature_celsius(self):
+        """Average the configured room sensors in Celsius (None if none valid)."""
+        readings = []
+        for sensor_id in self._config.get(CONF_BOILER_ROOM_TEMPERATURE_ENTITY_ID, []):
+            sensor = self.hass.states.get(sensor_id)
+            if sensor is None:
+                continue
+            unit = sensor.attributes.get("unit_of_measurement") or UnitOfTemperature.CELSIUS
+            if unit not in (
+                UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.KELVIN,
+            ):
+                continue
+            value = bc.finite(sensor.state)
+            if value is None:
+                continue
+            value = bc.finite(TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS))
+            # Reject physically implausible room readings (sensor faults).
+            if value is not None and -30 <= value <= 60:
+                readings.append(value)
+        return sum(readings) / len(readings) if readings else None
+
+    async def _async_compensation_tick(self, now):
+        if self._compensation_lock.locked():
+            return
+        async with self._compensation_lock:
+            previous = self.state_attributes
+            try:
+                await self._async_compensation_update(now.timestamp())
+            except (HomeAssistantError, ValueError, TypeError, OverflowError) as err:
+                _LOGGER.debug("Setpoint compensation for %s failed: %s", self.entity_id, err)
+                self._compensation_status = "control_error"
+            if self.hass is not None and previous != self.state_attributes:
+                self.async_write_ha_state()
+
+    async def _async_compensation_update(self, timestamp, *, target=None, forced=False):
+        """Correct the unit's setpoint so the room sensors reach the target."""
+        sources = [s for s in self._source_entities if s.startswith("climate.")]
+        if len(sources) != 1:
+            self._compensation_status = "invalid_configuration"
+            return
+        source = self.hass.states.get(sources[0])
+        if source is None or source.state in ("unknown", "unavailable"):
+            self._compensation_status = "source_unavailable"
+            if forced:
+                raise HomeAssistantError(f"{sources[0]} is unavailable")
+            return
+        unit = self.hass.config.units.temperature_unit
+        native_unit = self._attr_native_temperature_unit or unit
+
+        def celsius(value, from_unit=unit):
+            value = bc.finite(value)
+            return None if value is None else bc.finite(
+                TemperatureConverter.convert(value, from_unit, UnitOfTemperature.CELSIUS)
+            )
+
+        minimum = celsius(source.attributes.get("min_temp"))
+        maximum = celsius(source.attributes.get("max_temp"))
+        current = celsius(source.attributes.get("temperature"))
+        raw_step = bc.finite(source.attributes.get("target_temp_step"))
+        step = (
+            raw_step * (5 / 9 if unit == UnitOfTemperature.FAHRENHEIT else 1)
+            if raw_step and raw_step > 0 else 0.5
+        )
+        if target is None:
+            adopted = self._compensator.external_target(current, step, timestamp)
+            if adopted is not None:
+                # The unit's own remote/app changed its setpoint: treat that as
+                # a new room request instead of fighting it.
+                self._attr_native_target_temperature = self._bounded_temperature(
+                    TemperatureConverter.convert(
+                        round(adopted), UnitOfTemperature.CELSIUS, native_unit,
+                    )
+                )
+                self._compensator.last_setpoint = current
+            target = self._attr_native_target_temperature
+        target_c = celsius(target, native_unit)
+        offset, status = self._compensator.update(
+            timestamp, target_c, self._room_temperature_celsius(),
+            celsius(source.attributes.get("current_temperature")),
+            source.state, self._compensation_options,
+        )
+        self._compensation_status = status
+        if offset is None:
+            self._compensation_offset = None
+            if forced:
+                # Paused (off/fan) or no room reading: pass the request through.
+                offset = 0.0
+            else:
+                return
+        else:
+            self._compensation_offset = round(offset, 1)
+        if minimum is None or maximum is None or minimum > maximum or target_c is None:
+            self._compensation_status = "missing_limits"
+            if forced:
+                raise HomeAssistantError(f"{sources[0]} reports no setpoint limits")
+            return
+        setpoint = sc.quantize(target_c + offset, minimum, maximum, step)
+        self._compensation_setpoint = setpoint
+        if not self._compensator.should_write(
+            timestamp, setpoint, current, step, self._compensation_options, forced=forced,
+        ):
+            if current is not None and abs(setpoint - current) < max(step, 0.1) - 1e-9:
+                self._compensation_status = "holding"
+            else:
+                self._compensation_status = "rate_limited"
+            return
+        await self.hass.services.async_call(
+            "climate", "set_temperature",
+            {
+                ATTR_ENTITY_ID: sources[0],
+                ATTR_TEMPERATURE: TemperatureConverter.convert(
+                    setpoint, UnitOfTemperature.CELSIUS, unit,
+                ),
+            },
+            blocking=True, context=self._context,
+        )
+        self._compensator.last_setpoint = setpoint
+        self._compensator.last_write = timestamp
+        self._compensation_status = "adjusted"
 
     async def _async_boiler_tick(self, now):
         if self._boiler_stopping or self._boiler_lock.locked():
@@ -1238,6 +1421,12 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
         data.update(getattr(self, "_attr_extra_state_attributes", None) or {})
         if self._last_non_off_mode not in (None, HVACMode.OFF):
             data["last_non_off_hvac_mode"] = self._last_non_off_mode
+        if self._compensation:
+            data.update({
+                "compensation_status": self._compensation_status,
+                "compensation_offset": self._compensation_offset,
+                "compensation_setpoint": self._compensation_setpoint,
+            })
         if self._boiler_dynamic:
             data.update({
                 "boiler_room_target": self._boiler_room_target,
@@ -1254,6 +1443,10 @@ class VirtualClimate(VirtualEntity, native_temperature_mixin(ClimateEntity), Cli
 
     @property
     def extra_restore_state_data(self):
+        if self._compensation:
+            return RestoredExtraData({
+                "setpoint_compensation": self._compensator.as_dict(),
+            })
         if not self._boiler_dynamic:
             return super().extra_restore_state_data
         return RestoredExtraData({

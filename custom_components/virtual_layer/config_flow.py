@@ -72,6 +72,7 @@ from .cfg import (
     make_entity_key,
 )
 from . import boiler_control as bc
+from . import setpoint_compensation as sc
 from .climate_options import (
     CLIMATE_CURRENT_MODE_FIELDS,
     CLIMATE_FORM_FIELDS,
@@ -1291,6 +1292,7 @@ def _lowest_light_capability(states: Collection) -> str:
 
 _DOMAIN_OPTION_RESERVED_KEYS = {
     *bc.FLOOR_DEFAULTS,
+    *sc.OPTION_KEYS,
     CONF_MATTERBRIDGE_CONTROL_LABEL,
     CONF_MATTERBRIDGE_CONTROLS_ENABLED,
     bc.ENABLED,
@@ -1687,6 +1689,28 @@ def _boiler_feedback_schema(defaults: Mapping[str, Any] | None = None) -> dict:
             bc.FORMULA, defaults.get(bc.FORMULA, bc.DEFAULT_FORMULA)
         ): TEMPLATE_SELECTOR,
     }
+
+
+def _setpoint_compensation_schema(defaults) -> dict:
+    """Room-sensor setpoint compensation for air conditioners/heat pumps."""
+    schema = {
+        vol.Optional(sc.ENABLED, default=defaults.get(sc.ENABLED, False)):
+            selector.BooleanSelector(),
+    }
+    steps = {
+        "compensation_max_offset": 0.5,
+        "compensation_deadband": 0.1,
+        "compensation_integral_gain": 0.1,
+        "compensation_min_interval_minutes": 1,
+    }
+    for key, (low, high) in sc.BOUNDS.items():
+        schema[vol.Optional(key, default=defaults.get(key, sc.DEFAULTS[key]))] = (
+            selector.NumberSelector(selector.NumberSelectorConfig(
+                min=low, max=high, step=steps[key],
+                mode=selector.NumberSelectorMode.BOX,
+            ))
+        )
+    return schema
 
 
 def _floor_feedback_schema(defaults):
@@ -3793,6 +3817,7 @@ def _entity_schema(defaults: dict[str, Any] | None = None, *, hass=None, include
         domain_schema[room_sensor_marker] = selector.EntitySelector(
             selector.EntitySelectorConfig(domain="sensor", multiple=True, reorder=True),
         )
+        domain_schema.update(_setpoint_compensation_schema(defaults))
     elif platform == "media_player":
         domain_schema[vol.Optional(
             CONF_MATTERBRIDGE_CONTROLS_ENABLED,
@@ -3868,6 +3893,14 @@ def _entity_schema(defaults: dict[str, Any] | None = None, *, hass=None, include
             vol.Optional(CONF_ONVIF_PATROL_TILT_MIN, default=defaults.get(CONF_ONVIF_PATROL_TILT_MIN, 0.1)): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=1, step=0.05, mode=selector.NumberSelectorMode.BOX)),
             vol.Optional(CONF_ONVIF_PATROL_TILT_MAX, default=defaults.get(CONF_ONVIF_PATROL_TILT_MAX, 0.1)): selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=1, step=0.05, mode=selector.NumberSelectorMode.BOX)),
         })
+    elif platform == "alarm_control_panel":
+        # Masked; reopening keeps the stored code, clearing the field removes it.
+        domain_schema[vol.Optional(
+            CONF_ALARM_CODE,
+            description={"suggested_value": defaults.get(CONF_ALARM_CODE) or ""},
+        )] = selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        )
     if platform == "sensor":
         units = sorted({aq_options.normalize_unit(str(unit))
                         for values in DEVICE_CLASS_UNITS.values() for unit in values
@@ -5081,6 +5114,15 @@ def _build_entity_config(
             if not isinstance(formula, str) or not formula.strip():
                 raise ValueError("Dynamic boiler formula is required")
             entity[bc.FORMULA] = formula
+            entity[sc.ENABLED] = cv.boolean(user_input.get(sc.ENABLED, False))
+            for key, (low, high) in sc.BOUNDS.items():
+                value = bc.finite(user_input.get(key, sc.DEFAULTS[key]))
+                if value is None or not low <= value <= high:
+                    raise ValueError("Invalid setpoint compensation option")
+                entity[key] = value
+            if entity[sc.ENABLED] and entity[bc.ENABLED]:
+                # One controller owns the unit's setpoint.
+                raise ValueError("Setpoint compensation and boiler control are exclusive")
             for key, default in bc.FLOOR_DEFAULTS.items():
                 entity[key] = user_input.get(key, default)
             for key, (low, high) in bc.FLOOR_BOUNDS.items():
@@ -5447,6 +5489,17 @@ def _build_entity_config(
                     domain_options[field_name] = value
             elif value is not None:
                 domain_options[field_name] = value
+    elif platform == "alarm_control_panel":
+        domain_options.pop(CONF_ALARM_CODE, None)
+        if CONF_ALARM_CODE in user_input:
+            code = user_input[CONF_ALARM_CODE]
+            if code is not None and not isinstance(code, (str, int)) or isinstance(code, bool):
+                raise InvalidDomainOptions
+            code = str(code or "").strip()
+            if len(code) > ALARM_CODE_MAX_LENGTH:
+                raise InvalidDomainOptions
+            if code:
+                domain_options[CONF_ALARM_CODE] = code
     elif platform == "camera":
         patrol_fields = CAMERA_PATROL_FORM_FIELDS
         for field_name in patrol_fields:
@@ -5537,6 +5590,7 @@ def _build_entity_config(
         # legacy advanced options must not override the submitted choices.
         for field_name in (
             *bc.FLOOR_DEFAULTS,
+            *sc.OPTION_KEYS,
             bc.CALIBRATION_ENABLED,
             bc.ENABLED,
             bc.FORMULA,
@@ -11987,6 +12041,7 @@ def _entity_form_defaults(
         defaults[bc.CALIBRATION_ENABLED] = entity.get(bc.CALIBRATION_ENABLED, True)
         defaults[bc.ENABLED] = entity.get(bc.ENABLED, False)
         defaults.update({key: entity.get(key, value) for key, value in bc.FLOOR_DEFAULTS.items()})
+        defaults.update({key: entity.get(key, value) for key, value in sc.DEFAULTS.items()})
         defaults[bc.FORMULA] = entity.get(bc.FORMULA, bc.DEFAULT_FORMULA)
         if CONF_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE in entity:
             defaults[CONF_BOILER_TEMPERATURE_CALIBRATION_TEMPLATE] = (
@@ -12111,6 +12166,8 @@ def _entity_form_defaults(
         for field in CAMERA_PATROL_FORM_FIELDS:
             if field in domain_options:
                 defaults[field] = domain_options.pop(field)
+    if platform == "alarm_control_panel" and CONF_ALARM_CODE in domain_options:
+        defaults[CONF_ALARM_CODE] = domain_options.pop(CONF_ALARM_CODE)
     if platform == "sensor":
         for key, default in meter.DEFAULTS.items():
             field = meter.PREFIX + key

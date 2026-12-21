@@ -1151,6 +1151,61 @@ async def test_patrol_teaching(hass):
     print("Patrol teaching Docker passed: options flow, capture, visit, save, reload, absolute route, stop (mocked ONVIF)")
 
 
+async def test_ai_and_compensation_runtime(hass, entry):
+    """Real-core LLM API, AI discovery/dry-run and AC setpoint compensation."""
+    from homeassistant.core import Context
+    from homeassistant.helpers import llm
+    from custom_components.virtual_layer import ai_services
+    from custom_components.virtual_layer.climate import CLIMATE_SCHEMA, VirtualClimate
+
+    ai_services.async_register_ai_services(hass)
+    owner = await hass.auth.async_create_user("AI owner", group_ids=["system-admin"])
+    guest = await hass.auth.async_create_user("AI guest", group_ids=["system-users"])
+    hass.states.async_set("light.ai_one", "on", {"supported_color_modes": ["onoff"]})
+
+    async def tool(user, name, args):
+        context = llm.LLMContext(platform="smoke", context=Context(user_id=user.id),
+                                 language="en", assistant="conversation", device_id=None)
+        api = await llm.async_get_api(hass, "virtual_layer", context)
+        found = next(item for item in api.tools if item.name == name)
+        return await found.async_call(hass, llm.ToolInput(name, args), api.llm_context)
+
+    found = await tool(owner, "virtual_layer_discover_sources", {"search": "ai_one"})
+    assert [item["entity_id"] for item in found["entities"]] == ["light.ai_one"], found
+    assert (await tool(guest, "virtual_layer_discover_sources", {}))["error"] == "unauthorized"
+    preview = await tool(owner, "virtual_layer_create_entity", {
+        "device_name": "AI Smoke", "platform": "light", "name": "AI light",
+        "source_entities": ["light.ai_one"], "dry_run": True,
+        "config_entry_id": entry.entry_id})
+    assert preview.get("dry_run") is True, preview
+
+    writes = []
+
+    async def set_temperature(call):
+        writes.append(dict(call.data))
+
+    hass.services.async_register("climate", "set_temperature", set_temperature)
+    hass.states.async_set("climate.ai_aircon", "cool", {
+        "current_temperature": 26, "temperature": 24, "min_temp": 16, "max_temp": 30,
+        "target_temp_step": 1})
+    hass.states.async_set("sensor.ai_room", "24", {"unit_of_measurement": "°C"})
+    climate = VirtualClimate(CLIMATE_SCHEMA({
+        "name": "AI aircon", "entity_id": "climate.ai_virtual_aircon", "initial_value": "cool",
+        "hvac_modes": ["off", "cool"], "source_entities": ["climate.ai_aircon"],
+        "boiler_room_temperature_entity_id": ["sensor.ai_room"],
+        "setpoint_compensation_enabled": True}), False)
+    climate.hass = hass
+    climate.entity_id = "climate.ai_virtual_aircon"
+    climate._create_state(climate._config)
+    climate.async_write_ha_state = lambda: None
+    climate._schedule_state_update = lambda: None
+    await climate.async_set_temperature(temperature=24)
+    await hass.async_block_till_done()
+    assert writes == [{"entity_id": "climate.ai_aircon", "temperature": 26.0}], writes
+    assert climate.target_temperature == 24
+    print("AI/compensation Docker passed: LLM API admin gate, discovery, dry run, AC room compensation")
+
+
 async def test_audit_regressions(hass, entry):
     """Exercise the audit fixes with the installed container's real HA APIs."""
     from custom_components.virtual_layer.switch import SWITCH_SCHEMA, VirtualSwitch
@@ -2145,6 +2200,7 @@ async def test_config_flow_create_modify_runtime():
         assert registry.async_get("sensor.docker_meter").device_id == registry.async_get("sensor.docker_meter_cost").device_id
         print("Utility Meter Docker passed: anchored monthly setup, usage, cost, adjustment, calibration, reset and Device grouping")
         await test_audit_regressions(hass, entry)
+        await test_ai_and_compensation_runtime(hass, entry)
         await test_media_control_labels(hass, entry)
         await test_text_alias_runtime(hass, entry)
         await test_diagnostic_retention_runtime(hass, entry)

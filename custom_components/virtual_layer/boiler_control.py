@@ -18,6 +18,13 @@ DEFAULT_FORMULA = (
 )
 INTERVAL = 60
 MIN_COMMAND_INTERVAL = 120
+# After heating stops, a slab keeps warming the room at a rate that decays to
+# zero over roughly ``slab_lag_minutes``; the expected further rise is the area
+# under that decaying rate (rate * lag / 2).  Bounded so one noisy trend
+# estimate from 0.1 °C-quantized sensors cannot end a cycle by itself.
+MAX_PROJECTED_RISE = 1.5
+RATE_SMOOTHING = 0.3
+OFFSET_LIMITS = (-1.0, 2.0)
 
 # Defaults are deliberately inert until floor compensation is enabled.
 FLOOR_DEFAULTS = {
@@ -61,6 +68,7 @@ class FloorControl:
     cycle_start: float | None = None
     cycle_stop: float | None = None
     peak: float | None = None
+    rate: float = 0
     active: bool = False
     last_water: float | None = None
     last_write: float | None = None
@@ -70,8 +78,13 @@ class FloorControl:
             return
         for name in ("timestamp", "target", "cycle_start", "cycle_stop", "peak", "last_water", "last_write"):
             setattr(self, name, finite(data.get(name)))
-        self.offset = max(0, min(2, finite(data.get("offset")) or 0))
+        self.offset = max(OFFSET_LIMITS[0], min(OFFSET_LIMITS[1], finite(data.get("offset")) or 0))
+        self.rate = finite(data.get("rate")) or 0
         self.active = data.get("active") is True and self.cycle_start is not None
+        if self.cycle_stop is None:
+            # A peak is only meaningful after a recorded stop; a damaged or
+            # partial snapshot used to raise TypeError on every tick.
+            self.peak = None
 
     def as_dict(self):
         return dict(vars(self))
@@ -81,8 +94,13 @@ class FloorControl:
                 or self.target is not None and abs(target - self.target) > 1):
             self.offset, self.peak, self.cycle_stop = 0, None, None
             self.active, self.cycle_start = False, None
+        sample = finite(rate) or 0
+        # Seed the smoothed trend on the first sample of a run.
+        self.rate = sample if self.timestamp is None else (
+            self.rate + RATE_SMOOTHING * (sample - self.rate))
         self.timestamp, self.target = now, target
-        projected = room + max(0, rate) * options.get("slab_lag_minutes", 90)
+        rise = max(0, self.rate) * options.get("slab_lag_minutes", 90) / 2
+        projected = room + min(MAX_PROJECTED_RISE, rise)
         effective = target - self.offset
         if self.active:
             if (projected >= effective - options.get("stop_margin", 0.2)
@@ -91,10 +109,13 @@ class FloorControl:
         elif (projected < effective - options.get("restart_band", 0.3)
               and (self.cycle_stop is None or now - self.cycle_stop >= options.get("min_off_minutes", 10) * 60)):
             self.active, self.cycle_start = True, now
-        if self.peak is not None:
+        if self.peak is not None and self.cycle_stop is not None:
             self.peak = max(self.peak, room)
             if self.active or now - self.cycle_stop >= 10800:
-                self.offset = min(2, max(0, 0.9 * self.offset + 0.1 * max(0, self.peak - target)))
+                # Learn both directions: overshoot stops the next cycle
+                # earlier, a peak that never reached target lets it run longer.
+                self.offset = min(OFFSET_LIMITS[1], max(
+                    OFFSET_LIMITS[0], 0.9 * self.offset + 0.1 * (self.peak - target)))
                 self.peak = None
         return projected, effective
 
